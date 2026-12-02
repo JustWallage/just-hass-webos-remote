@@ -1,0 +1,153 @@
+# webOS Phone Remote (Home Assistant add-on)
+
+A Home Assistant add-on that serves a phone web app (installable PWA) to replace the LG Magic Remote.
+It talks to the TV directly over LG's local websocket API (SSAP), so it needs no cloud and no LG
+account. Built for an LG OLED48CX6LB (webOS 5) and a Raspberry Pi 4 running HA OS. It should work
+on any webOS TV from 2018 onwards.
+
+> **Status:** the backend is done and tested against a mock TV. The UI is a plain placeholder test page
+> until a design direction is picked. Nothing has been tried on the real TV yet. See
+> [What's verified](#whats-verified-and-whats-not).
+
+## Features
+
+| Feature | How | Status |
+|---|---|---|
+| Pairing | SSAP `register` with a one-time prompt on the TV. The client key is kept in `/data/state.json`. Tries `wss://:3001` (self-signed) first, then falls back to `ws://:3000` and remembers which one worked. | tested (mock) |
+| Every Magic Remote key | Pointer input socket (`type:button`): arrows/OK/back/home/exit, volume, channel, 0-9, colour keys, play/pause/stop/rew/ff/record, settings (`MENU`), quick settings (`QMENU`), info, guide, list, recent, `SCREEN_REMOTE` (the "…" key), search, subtitles/audio/teletext, zoom, aspect, power. Full list: `GET /api/buttons`. | tested (mock) |
+| Touchpad | Relative pointer `move` (also drag), `click` and `scroll` | tested (mock) |
+| Keyboard | Subscribes to `com.webos.service.ime/registerRemoteKeyboard`. When the TV focuses a text field, the UI gets `keyboard.open` and raises the phone keyboard. Typing uses `insertText` / `deleteCharacters` / `sendEnterKey`. | tested (mock) |
+| Live status | Pushed over the websocket: connection (connecting/pairing/connected), power (on/screen_off/off), foreground app and its name, volume/mute/sound output, play state, live TV channel and programme | tested (mock) |
+| Play state | `com.webos.media/getForegroundAppInfo` (playing/paused) | **unknown on CX**: reported to 404 on webOS 4.5 and 6, to work on 7+. If it 404s, the UI hides play state and shows a plain play/pause key. |
+| Now-playing title | No SSAP API gives app titles (Netflix, YouTube, …). The UI shows the app name. Live TV shows the programme name. | by design |
+| Apps | `listLaunchPoints` (live updates) with icons proxied from the TV (`/api/icon/<appId>`). Launch via `system.launcher/launch`. | tested (mock) |
+| Inputs | `tv/getExternalInputList` and `tv/switchInput` | tested (mock) |
+| Power on | Wake-on-LAN to the MAC the TV reports (or `tv_mac`), sent to broadcast plus the TV's IP, 3 rounds. Turns the screen back on if it was only screen-off. | tested (UDP) |
+| Power off | `system/turnOff`. Screen-off/on is also available. | tested (mock) |
+| Search per app | See [below](#search-per-app) | experimental |
+| Mini live TV | `ssap://tv/executeOneShot` returns a 960×540 JPEG. The add-on polls it about once a second while someone is watching. Tapping the image maps to the pointer: park it in the top-left corner, walk to the spot in small steps, then click. | experimental, off by default |
+| HA shortcuts | Scenes/scripts/toggles listed in the options, e.g. `input_boolean.movie_mode`. Goes through the Supervisor API, so no token is needed. | tested (fake HA) |
+
+## Install (HA OS)
+
+1. In Home Assistant go to **Settings → Add-ons → Add-on store → ⋮ → Repositories** and add
+   `https://github.com/JustWallage/just-hass-webos-remote`.
+   Until the PR is merged, use the branch: `https://github.com/JustWallage/just-hass-webos-remote#claude/v1`.
+2. Install **webOS Phone Remote**. The Pi builds the image, which takes a few minutes. Start it.
+3. Options: set `tv_host` to the TV's IP. Leave it empty to auto-discover via SSDP, which only works while the TV is on.
+   Give the TV a fixed IP in the router.
+4. **Pairing (at home, TV on):** open the add-on log. The TV shows *"Allow this device to connect?"*. Accept it with the
+   Magic Remote. You only do this once. The key survives restarts and updates, but not uninstalling.
+5. On the phone, open `http://homeassistant.local:8765` (or `http://<pi-ip>:8765`) and add it to the home screen.
+
+### TV settings for power-on
+
+- *Settings → All settings → General → Devices → TV Management / Mobile TV On → **Turn on via Wi-Fi***
+  (on the CX: *Connection → Mobile Connection Management → TV On With Mobile*). This is needed **even over ethernet**.
+- *Quick Start+* on. Reports conflict on whether it's needed over ethernet. Turn it on if WoL doesn't wake the TV.
+- The MAC address is read from the TV on first connect and stored. `tv_mac` overrides it.
+
+## Options
+
+| Option | Default | |
+|---|---|---|
+| `tv_host` | empty → SSDP discovery | TV IP/hostname |
+| `tv_mac` | read from TV | wired or Wi-Fi MAC for WoL |
+| `port` | 8765 | port the phone app is served on (host network) |
+| `wol_broadcast` | 255.255.255.255 | e.g. `192.168.1.255` for a directed broadcast |
+| `favorites` | Netflix, YouTube, Disney+, Prime Video, Spotify, NPO Start | app ids **or app titles** (NPO Start's id isn't published) for the launcher row |
+| `mini_tv` | false | enable the experimental live screenshot view |
+| `mini_tv_interval_ms` | 1000 | screenshot interval |
+| `pointer_scale` | 1 | tap-to-click calibration for the mini TV (pointer acceleration differs per firmware) |
+| `ha_shortcuts` | [] | list of `{name, entity_id, icon?}`. `scene.*`/`script.*` are turned on, everything else is toggled. |
+| `ha_url` / `ha_token` | empty | only if you don't want the Supervisor API (e.g. running outside HA) |
+| `log_level` | info | |
+
+Example shortcut:
+
+```yaml
+ha_shortcuts:
+  - name: Movie mode
+    entity_id: input_boolean.movie_mode
+```
+
+## Search per app
+
+The search button runs a per-app route. When the app's search field gets focus, the TV fires the
+keyboard event and the phone keyboard pops up by itself, so you just type.
+
+| App | Route | Status |
+|---|---|---|
+| YouTube (`youtube.leanback.v4`) | Launch with `params.contentTarget = {intent:'SearchContent', intentParam:<query>}`. This is the payload LG voice search sends, as captured by webosbrew/youtube-webos. Without a query it uses `https://www.youtube.com/tv#/?launch=search…`. | experimental: check on the CX |
+| Netflix (`netflix`) | No search deep link exists. Key macro: launch, wait, `LEFT` (menu), `UP`×6, `ENTER`. | experimental |
+| Disney+ (`com.disney.disneyplus-prod`) | key macro (left menu → search) | experimental |
+| Prime Video (`amazon`) | key macro | experimental |
+| Spotify (`spotify-beehive`) | key macro. Spotify Connect from the phone is usually nicer. | experimental |
+| NPO Start (matched by title) | key macro | experimental |
+| anything else | `SEARCH` key → webOS's own search | experimental |
+
+If an app is already open, the macro skips the splash wait. If it hits the wrong menu item, edit
+the steps in `webos-remote/app/src/search.js`.
+
+## Remote access: tv.justwallage.nl via Cloudflare Tunnel
+
+At home the plain LAN URL is enough: no login, open to anyone on the wifi. For an https URL, which
+gives a real PWA install in Chrome and also works away from home:
+
+1. Cloudflare Zero Trust → **Networks → Tunnels → `stelplaats-hass` → Public hostname → Add**:
+   hostname `tv.justwallage.nl`, service `HTTP` → `http://localhost:8765`. The tunnel runs on the
+   Pi with host networking, so `localhost` reaches the add-on. Websockets pass through by default.
+2. **Access → Applications → Add → Self-hosted**: domain `tv.justwallage.nl`, identity provider Google,
+   policy *Allow* with the emails of Just and Suus, and a long session duration (e.g. 1 month).
+   **Do this before step 1 goes live.** Without Access, anyone on the internet controls the TV.
+3. Open `https://tv.justwallage.nl` on each phone, log in once, then use *Add to home screen* / *Install app*.
+
+An app installed from the Cloudflare hostname always goes through Cloudflare, also at home. That
+adds a little latency but is fine.
+
+## API (for the UI and scripts)
+
+- `GET /api/state`, `/api/apps`, `/api/inputs`, `/api/buttons`, `/api/health`
+- `GET /api/icon/<appId>`: app icon proxied from the TV. Only icons the TV listed, so this is not an open proxy.
+- `GET /api/capture.jpg`: latest mini-TV frame
+- `POST /api/command`: same JSON as the websocket
+- `WS /ws`: the server pushes `hello`, `state`, `apps`, `inputs`, `keyboard`, `capture` and `shortcuts`. The client sends
+  commands with an optional `id` and gets back `{type:'result', id, ok, data|error}`. Commands:
+  - `button {name}`
+  - `move {dx,dy,drag?}`, `click`, `scroll {dx,dy}`
+  - `volume {action: up|down|set|mute, value?}`
+  - `media {action: play|pause|stop|rewind|fastForward}`, `playPause`
+  - `launch {appId, contentId?, params?}`, `input {inputId}`
+  - `text {action: insert|delete|enter, text?, replace?, count?}`
+  - `power {action: on|off|screenOff|screenOn}`
+  - `search {appId?, query?}`
+  - `capture {on}`, `tap {x,y}` (0..1)
+  - `ha {entityId}`, `toast {message}`, `refresh`
+
+## Development
+
+```bash
+cd webos-remote/app
+npm install
+npm test                  # mock SSAP TV: pairing, keys, IME, status, WoL, search, capture, server
+node test/mock-tv.js      # prints its port; then:
+TV_HOST=127.0.0.1 TV_WS_PORT=<port> TV_WSS_PORT=1 DATA_DIR=./data-dev OPTIONS_PATH=none PORT=8765 npm start
+```
+
+Layout: `repository.yaml` (HA add-on repository) and `webos-remote/`, which holds the add-on
+(`config.yaml`, `build.yaml`, `Dockerfile`, `app/src` server, `app/public` PWA, `app/test`).
+
+## What's verified and what's not
+
+- Verified: everything above against a mock SSAP server that follows the real message formats
+  (taken from aiowebostv, bscpylgtv, lgtv2 and the webOS IME source), plus a browser smoke test of
+  the placeholder page.
+- Needs the real CX:
+  - pairing prompt and the extended permission manifest (falls back to the basic manifest automatically)
+  - `com.webos.media` play state on webOS 5
+  - the YouTube search intent
+  - macro timings
+  - WoL with the TV's network settings
+  - whether `executeOneShot` works on this firmware, and whether DRM apps come out black (expected)
+  - pointer scale for tap-to-click
+- Not possible over SSAP: now-playing titles for apps.

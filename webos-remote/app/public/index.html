@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#b5562f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<title>TV Remote</title>
+<style>
+  /* Placeholder test UI: the real design comes once Just picks a direction. */
+  :root { --bg:#1d1a17; --tile:#2c2622; --fg:#f4ece4; --acc:#c9683f; --muted:#a8998c; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.3 system-ui, sans-serif; padding:16px; max-width:480px; margin-inline:auto; }
+  .bar { display:flex; justify-content:space-between; align-items:center; gap:8px; background:var(--tile); border-radius:20px; padding:12px 16px; }
+  .muted { color:var(--muted); font-size:13px; }
+  button { background:var(--tile); color:var(--fg); border:0; border-radius:18px; min-height:56px; font:inherit; font-weight:600; }
+  button:active { transform:scale(.96); filter:brightness(1.3); }
+  .grid { display:grid; gap:10px; margin-top:12px; }
+  .g3 { grid-template-columns:repeat(3,1fr); } .g4 { grid-template-columns:repeat(4,1fr); }
+  .ok { background:var(--acc); border-radius:50%; aspect-ratio:1; }
+  .apps { display:flex; gap:10px; overflow-x:auto; margin-top:12px; padding-bottom:4px; }
+  .apps button { flex:0 0 auto; padding:0 14px; display:flex; align-items:center; gap:8px; }
+  .apps img { width:28px; height:28px; border-radius:6px; }
+  input { width:100%; min-height:52px; border-radius:16px; border:0; padding:0 14px; font:inherit; background:#3a322c; color:var(--fg); }
+  #off { position:fixed; inset:0; display:none; place-items:center; background:var(--bg); }
+  #off button { width:60vmin; height:60vmin; border-radius:50%; background:var(--acc); font-size:28px; }
+  details { margin-top:12px; } summary { padding:12px 0; color:var(--muted); }
+  #pad { margin-top:12px; height:220px; border-radius:24px; background:var(--tile); touch-action:none; display:grid; place-items:center; color:var(--muted); }
+</style>
+</head>
+<body>
+<div class="bar"><div><b id="app">…</b> <span id="play" class="muted"></span><div id="conn" class="muted"></div></div><button id="pp" style="min-width:56px;display:none">⏯</button></div>
+<div class="apps" id="apps"></div>
+<div class="grid g3">
+  <span></span><button data-b="UP">▲</button><span></span>
+  <button data-b="LEFT">◀</button><button class="ok" data-b="ENTER">OK</button><button data-b="RIGHT">▶</button>
+  <button data-b="BACK">Back</button><button data-b="DOWN">▼</button><button data-b="HOME">Home</button>
+</div>
+<div class="grid g4">
+  <button data-v="down">Vol −</button><button data-v="mute">Mute</button><button data-v="up">Vol +</button><button id="search">Search</button>
+</div>
+<div class="grid"><input id="kb" placeholder="Type on the TV (opens by itself when the TV asks)" autocomplete="off"></div>
+<div id="pad">touchpad: drag to move, tap to click</div>
+<details><summary>More keys</summary><div class="grid g4" id="more"></div></details>
+<div class="muted" style="margin-top:16px">Placeholder test page, final design pending. <span id="vol"></span></div>
+<div id="off"><div style="text-align:center"><button id="power">⏻</button><p class="muted" id="offmsg">TV is off</p></div></div>
+<script>
+const $ = (s) => document.querySelector(s);
+let ws, state = {}, apps = [], favs = [], nid = 0;
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + location.pathname.replace(/[^/]*$/, '') + 'ws');
+  ws.onmessage = (e) => { const m = JSON.parse(e.data);
+    if (m.type === 'hello') { state = m.state; apps = m.apps; favs = m.favorites; more(m.buttons); }
+    if (m.type === 'state') state = m.state;
+    if (m.type === 'apps') { apps = m.apps; favs = m.favorites; }
+    if (m.type === 'result' && !m.ok) console.warn(m.error);
+    render(); };
+  ws.onclose = () => { state.connection = 'server'; render(); setTimeout(connect, 1500); };
+}
+const cmd = (c) => ws && ws.readyState === 1 && ws.send(JSON.stringify({ ...c, id: ++nid }));
+function render() {
+  const on = state.connection === 'connected' && state.power !== 'off';
+  $('#off').style.display = on ? 'none' : 'grid';
+  $('#offmsg').textContent = state.connection === 'pairing' ? 'Accept the prompt on the TV' : state.connection === 'server' ? 'Remote server unreachable' : 'TV is off';
+  $('#app').textContent = state.appTitle || '–';
+  $('#play').textContent = state.playState || '';
+  $('#pp').style.display = state.playState ? '' : 'none';
+  $('#conn').textContent = state.tv?.model || '';
+  $('#vol').textContent = state.volume != null ? `Volume ${state.volume}${state.muted ? ' (muted)' : ''}` : '';
+  if (state.keyboard?.open && document.activeElement !== $('#kb')) $('#kb').focus();
+  const list = [...favs.map((id) => apps.find((a) => a.id === id)).filter(Boolean), ...apps.filter((a) => !favs.includes(a.id))];
+  $('#apps').replaceChildren(...list.map((a) => { const b = document.createElement('button');
+    b.innerHTML = (a.icon ? `<img src="${a.icon}" alt="">` : '') + `<span></span>`; b.lastChild.textContent = a.title;
+    b.onclick = () => cmd({ type: 'launch', appId: a.id }); return b; }));
+}
+function more(groups) { $('#more').replaceChildren(...Object.values(groups).flat().map((n) => { const b = document.createElement('button');
+  b.textContent = n; b.onclick = () => cmd({ type: 'button', name: n }); return b; })); }
+document.querySelectorAll('[data-b]').forEach((b) => b.onclick = () => { navigator.vibrate?.(10); cmd({ type: 'button', name: b.dataset.b }); });
+document.querySelectorAll('[data-v]').forEach((b) => b.onclick = () => cmd({ type: 'volume', action: b.dataset.v }));
+$('#pp').onclick = () => cmd({ type: 'playPause' });
+$('#power').onclick = () => cmd({ type: 'power', action: 'on' });
+$('#search').onclick = () => cmd({ type: 'search' });
+let last = '';
+$('#kb').oninput = (e) => { const v = e.target.value;
+  if (v.startsWith(last)) cmd({ type: 'text', action: 'insert', text: v.slice(last.length) });
+  else cmd({ type: 'text', action: 'insert', text: v, replace: true });
+  last = v; };
+$('#kb').onkeydown = (e) => { if (e.key === 'Enter') { cmd({ type: 'text', action: 'enter' }); e.target.value = last = ''; }
+  if (e.key === 'Backspace' && !e.target.value) cmd({ type: 'text', action: 'delete', count: 1 }); };
+let p = null, moved = false;
+$('#pad').onpointerdown = (e) => { p = [e.clientX, e.clientY]; moved = false; e.target.setPointerCapture(e.pointerId); };
+$('#pad').onpointermove = (e) => { if (!p) return; const dx = e.clientX - p[0], dy = e.clientY - p[1];
+  if (Math.abs(dx) + Math.abs(dy) > 1) { cmd({ type: 'move', dx: dx * 1.5, dy: dy * 1.5 }); p = [e.clientX, e.clientY]; moved = true; } };
+$('#pad').onpointerup = () => { if (!moved) cmd({ type: 'click' }); p = null; };
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+connect();
+</script>
+</body>
+</html>

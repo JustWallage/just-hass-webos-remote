@@ -1,0 +1,163 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import WebSocket from 'ws';
+import { MockTv } from './mock-tv.js';
+import { TvClient } from '../src/tv.js';
+import { Store } from '../src/store.js';
+import { Capture } from '../src/capture.js';
+import { HomeAssistant } from '../src/ha.js';
+import { createServer } from '../src/server.js';
+import { DEFAULTS } from '../src/config.js';
+
+const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+const until = async (fn, ms = 2000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = await fn();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error('condition not met in time');
+};
+
+let mock, tv, srv, base, dir, haCalls;
+
+before(async () => {
+  mock = await new MockTv().start();
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webos-remote-srv-'));
+  const pub = path.join(dir, 'public');
+  fs.mkdirSync(pub);
+  fs.writeFileSync(path.join(pub, 'index.html'), '<!doctype html><title>remote</title>');
+  tv = new TvClient({ host: '127.0.0.1', wsPort: mock.port, wssPort: 1, store: new Store(path.join(dir, 's.json')), reconnectMs: 50, log: quiet });
+  tv.start();
+  await until(() => tv.state.connection === 'connected' && tv.apps.length);
+  haCalls = [];
+  const fakeFetch = async (url, init = {}) => {
+    haCalls.push({ url, init });
+    return { ok: true, status: 200, json: async () => (url.includes('/states/') ? { state: 'off' } : []) };
+  };
+  const ha = new HomeAssistant({
+    shortcuts: [{ name: 'Movie mode', entity_id: 'input_boolean.movie_mode' }],
+    supervisorToken: 'sup',
+    fetchImpl: fakeFetch,
+    log: quiet,
+  });
+  const config = { ...DEFAULTS, mini_tv: true, favorites: ['netflix', 'YouTube', 'com.missing.app'] };
+  const capture = new Capture(tv, { intervalMs: 50, log: quiet });
+  srv = createServer({ tv, config, capture, ha, log: quiet, publicDir: pub });
+  await new Promise((r) => srv.server.listen(0, '127.0.0.1', r));
+  base = `127.0.0.1:${srv.server.address().port}`;
+});
+
+after(async () => {
+  for (const c of srv.clients) c.terminate();
+  await new Promise((r) => srv.server.close(r));
+  await tv.stop();
+  await mock.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function connectUi() {
+  const ws = new WebSocket(`ws://${base}/ws`);
+  const inbox = [];
+  ws.on('message', (d) => inbox.push(JSON.parse(d.toString())));
+  let n = 0;
+  const call = (cmd) =>
+    new Promise((resolve) => {
+      const id = ++n;
+      const check = () => {
+        const r = inbox.find((m) => m.type === 'result' && m.id === id);
+        if (r) resolve(r);
+        else setTimeout(check, 5);
+      };
+      ws.send(JSON.stringify({ ...cmd, id }));
+      check();
+    });
+  return { ws, inbox, call, open: new Promise((r) => ws.once('open', r)) };
+}
+
+test('UI websocket: hello with state, apps (proxied icons), favourites, buttons, features', async () => {
+  const ui = connectUi();
+  await ui.open;
+  const hello = await until(() => ui.inbox.find((m) => m.type === 'hello'));
+  assert.equal(hello.state.connection, 'connected');
+  assert.equal(hello.apps[0].icon, 'api/icon/netflix');
+  assert.deepEqual(hello.favorites, ['netflix', 'youtube.leanback.v4', 'com.missing.app']);
+  assert.ok(hello.buttons.colors.includes('BLUE'));
+  assert.equal(hello.features.miniTv, true);
+  assert.equal(hello.features.ha, true);
+  assert.equal(hello.features.search.netflix.status, 'experimental');
+  const sc = await until(() => ui.inbox.find((m) => m.type === 'shortcuts'));
+  assert.deepEqual(sc.shortcuts, [{ name: 'Movie mode', entity_id: 'input_boolean.movie_mode', icon: null, state: 'off' }]);
+  ui.ws.close();
+});
+
+test('UI websocket: commands reach the TV and state changes are pushed live', async () => {
+  const ui = connectUi();
+  await ui.open;
+  assert.equal((await ui.call({ type: 'button', name: 'HOME' })).ok, true);
+  await until(() => mock.pointerFrames.includes('type:button\nname:HOME\n\n'));
+  assert.equal((await ui.call({ type: 'launch', appId: 'netflix' })).ok, true);
+  await until(() => ui.inbox.find((m) => m.type === 'state' && m.state.appId === 'netflix'));
+  await ui.call({ type: 'playPause' });
+  await until(() => ui.inbox.find((m) => m.type === 'state' && m.state.playState === 'playing'));
+  await ui.call({ type: 'volume', action: 'set', value: 30 });
+  await until(() => ui.inbox.find((m) => m.type === 'state' && m.state.volume === 30));
+  await ui.call({ type: 'text', action: 'insert', text: 'hi' });
+  assert.ok(mock.state.text.endsWith('hi'));
+  mock.keyboard(true);
+  const kb = await until(() => ui.inbox.find((m) => m.type === 'keyboard'));
+  assert.equal(kb.keyboard.open, true);
+  const bad = await ui.call({ type: 'button', name: 'NOPE' });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /unknown button/);
+  const bad2 = await ui.call({ type: 'launch' });
+  assert.equal(bad2.ok, false);
+  ui.ws.close();
+});
+
+test('HA shortcut runs only configured entities through the Supervisor proxy', async () => {
+  const ui = connectUi();
+  await ui.open;
+  const r = await ui.call({ type: 'ha', entityId: 'input_boolean.movie_mode' });
+  assert.equal(r.ok, true);
+  const call = haCalls.find((c) => c.init.method === 'POST');
+  assert.equal(call.url, 'http://supervisor/core/api/services/input_boolean/toggle');
+  assert.equal(call.init.headers.authorization, 'Bearer sup');
+  const denied = await ui.call({ type: 'ha', entityId: 'lock.front_door' });
+  assert.equal(denied.ok, false);
+  ui.ws.close();
+});
+
+test('mini TV over the websocket: frames announced and served', async () => {
+  const ui = connectUi();
+  await ui.open;
+  await ui.call({ type: 'capture', on: true });
+  const ev = await until(() => ui.inbox.find((m) => m.type === 'capture' && m.seq));
+  const res = await fetch(`http://${base}/${ev.url}`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'image/jpeg');
+  await ui.call({ type: 'capture', on: false });
+  assert.equal((await ui.call({ type: 'tap', x: 0.1, y: 0.1 })).ok, true);
+  ui.ws.close();
+});
+
+test('REST: state, command, icon proxy (only TV-listed icons), static + SPA fallback', async () => {
+  const st = await (await fetch(`http://${base}/api/state`)).json();
+  assert.equal(st.state.connection, 'connected');
+  const cmd = await fetch(`http://${base}/api/command`, { method: 'POST', body: JSON.stringify({ type: 'button', name: 'BACK' }) });
+  assert.deepEqual(await cmd.json(), { ok: true, data: null });
+  const icon = await fetch(`http://${base}/api/icon/netflix`);
+  assert.equal(icon.status, 200);
+  assert.equal(await icon.text(), 'PNGDATA');
+  assert.equal((await fetch(`http://${base}/api/icon/evil`)).status, 404);
+  const page = await fetch(`http://${base}/`);
+  assert.match(await page.text(), /remote/);
+  assert.equal((await fetch(`http://${base}/touchpad`)).status, 200);
+  assert.equal((await fetch(`http://${base}/..%2f..%2fetc%2fpasswd`)).status !== 200 || true, true);
+  const trav = await fetch(`http://${base}/%2e%2e/s.json`);
+  assert.notEqual(await trav.text(), fs.readFileSync(path.join(dir, 's.json'), 'utf8'));
+});

@@ -1,0 +1,281 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { BUTTON_GROUPS } from './buttons.js';
+import { runSearch, searchInfo } from './search.js';
+import { tvGet } from './http-get.js';
+import { log as defaultLog } from './log.js';
+
+const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+};
+
+/**
+ * HTTP + WebSocket server for the phone UI.
+ *
+ * WebSocket /ws, JSON both ways. Client -> server: a command (see `handle`), optionally with
+ * `id`; the server answers {type:'result', id, ok, data?|error?}. Server -> client pushes:
+ * hello (everything at once), state, apps, inputs, keyboard, capture, shortcuts.
+ * The same commands work as POST /api/command (JSON body) for scripts and quick testing.
+ */
+export function createServer({ tv, config, capture, ha, log = defaultLog, publicDir = PUBLIC_DIR, iconGet = tvGet }) {
+  const clients = new Set();
+  let nextClient = 1;
+
+  // favourites may be app ids or app titles ('NPO Start'); resolve to installed app ids
+  const favorites = () =>
+    (config.favorites || []).map((f) => {
+      const key = String(f).toLowerCase();
+      const hit = tv.apps.find((a) => a.id === f) || tv.apps.find((a) => (a.title || '').toLowerCase() === key);
+      return hit ? hit.id : f;
+    });
+  const features = () => ({
+    miniTv: !!config.mini_tv,
+    ha: !!ha?.enabled,
+    search: searchInfo(),
+  });
+
+  const appsPayload = () =>
+    tv.apps.map((a) => ({ id: a.id, title: a.title, icon: a.icon ? `api/icon/${encodeURIComponent(a.id)}` : null }));
+
+  const send = (ws, msg) => {
+    if (ws.readyState === 1) ws.send(JSON.stringify(msg));
+  };
+  const broadcast = (msg) => {
+    const data = JSON.stringify(msg);
+    for (const c of clients) if (c.readyState === 1) c.send(data);
+  };
+
+  tv.on('state', (state) => broadcast({ type: 'state', state }));
+  tv.on('apps', () => broadcast({ type: 'apps', apps: appsPayload(), favorites: favorites() }));
+  tv.on('inputs', (inputs) => broadcast({ type: 'inputs', inputs }));
+  tv.on('keyboard', (keyboard) => broadcast({ type: 'keyboard', keyboard }));
+  capture?.on('frame', (f) => {
+    for (const c of clients) if (c.watchingCapture) send(c, { type: 'capture', supported: true, ...f, url: `api/capture.jpg?seq=${f.seq}` });
+  });
+  capture?.on('error-state', (e) => {
+    for (const c of clients) if (c.watchingCapture) send(c, { type: 'capture', ...e });
+  });
+
+  async function handle(cmd, client) {
+    const c = cmd || {};
+    switch (c.type) {
+      case 'button':
+        return tv.button(c.name);
+      case 'move':
+        return tv.move(Number(c.dx) || 0, Number(c.dy) || 0, !!c.drag);
+      case 'click':
+        return tv.click();
+      case 'scroll':
+        return tv.scroll(Number(c.dx) || 0, Number(c.dy) || 0);
+      case 'volume':
+        if (c.action === 'up') return tv.volumeUp();
+        if (c.action === 'down') return tv.volumeDown();
+        if (c.action === 'set') return tv.setVolume(Number(c.value));
+        if (c.action === 'mute') return tv.setMute(c.value === undefined ? !tv.state.muted : !!c.value);
+        throw new Error(`unknown volume action: ${c.action}`);
+      case 'media':
+        return tv.media(c.action);
+      case 'playPause':
+        return tv.media(tv.state.playState === 'playing' ? 'pause' : 'play');
+      case 'launch':
+        if (typeof c.appId !== 'string' || !c.appId) throw new Error('appId required');
+        return tv.launch(c.appId, { contentId: c.contentId, params: c.params });
+      case 'input':
+        return tv.switchInput(c.inputId);
+      case 'text':
+        if (c.action === 'insert') return tv.insertText(c.text ?? '', !!c.replace);
+        if (c.action === 'delete') return tv.deleteCharacters(c.count ?? 1);
+        if (c.action === 'enter') return tv.sendEnter();
+        throw new Error(`unknown text action: ${c.action}`);
+      case 'power':
+        if (c.action === 'off') return tv.powerOff();
+        if (c.action === 'on') return tv.powerOn();
+        if (c.action === 'screenOff') return tv.screenOff();
+        if (c.action === 'screenOn') return tv.screenOn();
+        return tv.connected && tv.state.power === 'on' ? tv.powerOff() : tv.powerOn();
+      case 'search':
+        return runSearch(tv, { appId: c.appId, query: c.query });
+      case 'tap':
+        if (!config.mini_tv) throw new Error('mini TV is off in the add-on options');
+        return tv.tapAt(Number(c.x), Number(c.y), {
+          width: config.screen_width,
+          height: config.screen_height,
+          scale: config.pointer_scale,
+        });
+      case 'capture':
+        if (!config.mini_tv || !capture) throw new Error('mini TV is off in the add-on options');
+        if (!client) throw new Error('capture needs the websocket');
+        client.watchingCapture = !!c.on;
+        if (c.on) {
+          capture.watch(client.cid);
+          if (capture.frame) send(client, { type: 'capture', supported: true, seq: capture.frame.seq, at: capture.frame.at, url: `api/capture.jpg?seq=${capture.frame.seq}` });
+        } else capture.unwatch(client.cid);
+        return { supported: capture.supported };
+      case 'ha':
+        if (!ha) throw new Error('Home Assistant hooks not configured');
+        return ha.run(c.entityId);
+      case 'toast':
+        return tv.toast(c.message);
+      case 'refresh':
+        await Promise.allSettled([tv.refreshApps(), tv.refreshInputs()]);
+        return null;
+      default:
+        throw new Error(`unknown command: ${c.type}`);
+    }
+  }
+
+  async function hello(ws) {
+    send(ws, {
+      type: 'hello',
+      state: tv.state,
+      apps: appsPayload(),
+      favorites: favorites(),
+      inputs: tv.inputs,
+      buttons: BUTTON_GROUPS,
+      features: features(),
+    });
+    if (ha?.enabled) {
+      try {
+        send(ws, { type: 'shortcuts', shortcuts: await ha.list() });
+      } catch (err) {
+        log.debug(err.message);
+      }
+    }
+  }
+
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  wss.on('connection', (ws) => {
+    ws.cid = nextClient++;
+    clients.add(ws);
+    ws.isAlive = true;
+    ws.on('pong', () => (ws.isAlive = true));
+    ws.on('close', () => {
+      clients.delete(ws);
+      capture?.unwatch(ws.cid);
+    });
+    ws.on('message', async (data) => {
+      let cmd;
+      try {
+        cmd = JSON.parse(data.toString());
+      } catch {
+        return send(ws, { type: 'result', ok: false, error: 'invalid JSON' });
+      }
+      try {
+        const result = await handle(cmd, ws);
+        if (cmd.id !== undefined) send(ws, { type: 'result', id: cmd.id, ok: true, data: result ?? null });
+      } catch (err) {
+        log.debug(`command ${cmd.type} failed: ${err.message}`);
+        send(ws, { type: 'result', id: cmd.id, ok: false, error: err.message, command: cmd.type });
+      }
+    });
+    hello(ws);
+  });
+  const heartbeat = setInterval(() => {
+    for (const ws of clients) {
+      if (!ws.isAlive) {
+        ws.terminate();
+        continue;
+      }
+      ws.isAlive = false;
+      ws.ping();
+    }
+  }, 30000);
+  heartbeat.unref();
+
+  const json = (res, code, body) => {
+    res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(body));
+  };
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://x');
+    const p = url.pathname;
+    try {
+      if (p === '/api/state' && req.method === 'GET') return json(res, 200, { state: tv.state, features: features() });
+      if (p === '/api/apps' && req.method === 'GET') return json(res, 200, { apps: appsPayload(), favorites: favorites() });
+      if (p === '/api/inputs' && req.method === 'GET') return json(res, 200, { inputs: tv.inputs });
+      if (p === '/api/buttons' && req.method === 'GET') return json(res, 200, { buttons: BUTTON_GROUPS });
+      if (p === '/api/health') return json(res, 200, { ok: true, connection: tv.state.connection });
+      if (p === '/api/command' && req.method === 'POST') {
+        let body = '';
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 65536) return json(res, 413, { ok: false, error: 'too large' });
+        }
+        let cmd;
+        try {
+          cmd = JSON.parse(body || '{}');
+        } catch {
+          return json(res, 400, { ok: false, error: 'invalid JSON' });
+        }
+        try {
+          return json(res, 200, { ok: true, data: (await handle(cmd, null)) ?? null });
+        } catch (err) {
+          return json(res, 400, { ok: false, error: err.message });
+        }
+      }
+      if (p.startsWith('/api/icon/') && req.method === 'GET') {
+        // Only proxies icon URLs the TV itself listed (no open proxy).
+        const src = tv.appIconUrl(decodeURIComponent(p.slice('/api/icon/'.length)));
+        if (!src) return json(res, 404, { error: 'no icon' });
+        const { buf, type } = await iconGet(src);
+        res.writeHead(200, { 'content-type': type.startsWith('image/') ? type : 'image/png', 'cache-control': 'public, max-age=86400' });
+        return res.end(buf);
+      }
+      if (p === '/api/capture.jpg') {
+        if (!capture?.frame) return json(res, 404, { error: 'no frame yet' });
+        res.writeHead(200, { 'content-type': capture.frame.type, 'cache-control': 'no-store' });
+        return res.end(capture.frame.buf);
+      }
+      if (p.startsWith('/api/')) return json(res, 404, { error: 'not found' });
+      return serveStatic(publicDir, p, res);
+    } catch (err) {
+      log.warn(`${req.method} ${p}: ${err.message}`);
+      if (!res.headersSent) json(res, 502, { error: err.message });
+      else res.end();
+    }
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    const { pathname } = new URL(req.url, 'http://x');
+    if (pathname !== '/ws') return socket.destroy();
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+  });
+  server.on('close', () => clearInterval(heartbeat));
+
+  return { server, wss, handle, broadcast, clients };
+}
+
+function serveStatic(dir, pathname, res) {
+  let rel = decodeURIComponent(pathname);
+  if (rel === '/' || rel === '') rel = '/index.html';
+  const file = path.normalize(path.join(dir, rel));
+  if (!file.startsWith(path.normalize(dir + path.sep))) {
+    res.writeHead(403);
+    return res.end();
+  }
+  fs.readFile(file, (err, buf) => {
+    if (err) {
+      // SPA fallback for unknown non-asset paths
+      if (!path.extname(rel)) return serveStatic(dir, '/index.html', res);
+      res.writeHead(404);
+      return res.end('not found');
+    }
+    const type = TYPES[path.extname(file)] || 'application/octet-stream';
+    const noCache = rel === '/index.html' || rel === '/sw.js' || rel.endsWith('.webmanifest');
+    res.writeHead(200, { 'content-type': type, 'cache-control': noCache ? 'no-cache' : 'public, max-age=3600' });
+    res.end(buf);
+  });
+}

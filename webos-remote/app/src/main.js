@@ -1,0 +1,76 @@
+import path from 'node:path';
+import { loadConfig } from './config.js';
+import { Store } from './store.js';
+import { TvClient } from './tv.js';
+import { Capture } from './capture.js';
+import { HomeAssistant } from './ha.js';
+import { createServer } from './server.js';
+import { discover } from './discover.js';
+import { log, setLevel } from './log.js';
+
+const config = loadConfig();
+setLevel(config.log_level);
+const store = new Store(path.join(config.data_dir, 'state.json'));
+
+let host = config.tv_host || store.get('host') || '';
+if (!host) {
+  log.info('tv_host not set: searching the network for an LG webOS TV (it must be on)...');
+  const found = await discover();
+  if (found.length) {
+    host = found[0];
+    store.set('host', host);
+    log.info(`found TV at ${host}${found.length > 1 ? ` (also: ${found.slice(1).join(', ')}; set tv_host to pick)` : ''}`);
+  } else {
+    log.warn('no TV found; set tv_host in the add-on options. Will retry discovery every minute.');
+  }
+}
+
+const tv = new TvClient({
+  host,
+  store,
+  mac: config.tv_mac,
+  broadcast: config.wol_broadcast,
+  wsPort: Number(process.env.TV_WS_PORT) || 3000,
+  wssPort: Number(process.env.TV_WSS_PORT) || 3001,
+  log,
+});
+const capture = config.mini_tv ? new Capture(tv, { intervalMs: config.mini_tv_interval_ms, log }) : null;
+const ha = new HomeAssistant({
+  shortcuts: config.ha_shortcuts,
+  supervisorToken: config.supervisor_token,
+  url: config.ha_url,
+  token: config.ha_token,
+  log,
+});
+
+tv.on('state', (s) => log.debug('state', s));
+let lastConnection = null;
+tv.on('state', (s) => {
+  if (s.connection === lastConnection) return;
+  lastConnection = s.connection;
+  if (s.connection === 'pairing') log.info('>>> Accept the pairing prompt on the TV with the Magic Remote <<<');
+});
+tv.start();
+
+if (!host) {
+  const retry = setInterval(async () => {
+    const found = await discover();
+    if (found.length) {
+      clearInterval(retry);
+      store.set('host', found[0]);
+      log.info(`found TV at ${found[0]}`);
+      tv.setHost(found[0]);
+    }
+  }, 60000);
+}
+
+const { server } = createServer({ tv, config, capture, ha, log });
+server.listen(config.port, () => log.info(`phone remote on http://0.0.0.0:${config.port}`));
+
+const shutdown = () => {
+  tv.stop();
+  server.close();
+  setTimeout(() => process.exit(0), 300).unref();
+};
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
