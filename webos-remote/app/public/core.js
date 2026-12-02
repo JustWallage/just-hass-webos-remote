@@ -337,19 +337,5 @@ export function attachMiniTv(img, remote) {
   });
 }
 
-/** Swipe on the D-pad ring = arrow key (for eyes-free use); tap areas still work as buttons. */
-export function attachSwipe(el, onDir, { min = 28 } = {}) {
-  let s = null;
-  el.addEventListener('pointerdown', (e) => (s = { x: e.clientX, y: e.clientY }));
-  el.addEventListener('pointerup', (e) => {
-    if (!s) return;
-    const dx = e.clientX - s.x;
-    const dy = e.clientY - s.y;
-    s = null;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < min) return;
-    onDir(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'RIGHT' : 'LEFT') : dy > 0 ? 'DOWN' : 'UP');
-  });
-}
-
 /** Apps that block screenshots (mini TV shows black). */
 export const DRM_APPS = /netflix|disney|amazon|prime|hbo|max|videoland|viaplay|skyshowtime|apple/i;

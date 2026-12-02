@@ -1,5 +1,5 @@
 // Phone UI for the webOS remote add-on. core.js owns the protocol and gestures; this file renders.
-import { createRemote, attachTouchpad, attachVolume, attachKeyboard, attachMiniTv, attachSwipe, DRM_APPS, buzz } from './core.js';
+import { createRemote, attachTouchpad, attachVolume, attachKeyboard, attachMiniTv, DRM_APPS, buzz } from './core.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -229,57 +229,134 @@ volEl.addEventListener('keydown', (e) => {
   remote.volume(dir);
 });
 
-/* ---------- D-pad: tap, press-and-hold repeat, swipe on the ring ---------- */
+/* ---------- D-pad: tap, hold-to-repeat, and joystick drag ----------
+ * Tap an arrow or OK: one key. Hold an arrow still: repeat. Touch anywhere on the D-pad and drag
+ * past JOY_START px: joystick. The dominant axis picks the arrow, one press goes out at once and it
+ * repeats while held, faster the further you drag; changing direction switches, back inside the
+ * dead zone pauses, release stops. A drag never sends OK. */
 const dpad = $('#dpad');
-let suppressClick = false;
-let held = false;
-let holdTimer = 0;
-let repeatTimer = 0;
-let downAt = null;
-const stopHold = () => {
-  clearTimeout(holdTimer);
-  clearInterval(repeatTimer);
-  holdTimer = repeatTimer = 0;
+const knob = document.createElement('div');
+knob.className = 'knob';
+knob.setAttribute('aria-hidden', 'true');
+dpad.append(knob);
+const JOY_START = 24; // px from the touch point before the drag becomes a joystick
+const JOY_SLOW = 350; // ms between presses just past the threshold
+const JOY_FAST = 100; // ms between presses at full deflection
+const HOLD_DELAY = 350;
+const HOLD_EVERY = 120;
+const ARROW = { UP: '.up', DOWN: '.dn', LEFT: '.lf', RIGHT: '.rt' };
+let g = null; // the active gesture
+let lastPointerUp = 0;
+const joyDir = (dx, dy, cur) => {
+  const ax = Math.abs(dx);
+  const ay = Math.abs(dy);
+  // A little hysteresis so a drag along the diagonal doesn't flicker between two arrows.
+  if (cur === 'LEFT' || cur === 'RIGHT') {
+    if (ay <= ax * 1.15) return dx > 0 ? 'RIGHT' : 'LEFT';
+  } else if (cur === 'UP' || cur === 'DOWN') {
+    if (ax <= ay * 1.15) return dy > 0 ? 'DOWN' : 'UP';
+  }
+  return ax > ay ? (dx > 0 ? 'RIGHT' : 'LEFT') : dy > 0 ? 'DOWN' : 'UP';
+};
+const lightArrow = (dir) => {
+  for (const [d, sel] of Object.entries(ARROW)) $(sel, dpad).classList.toggle('on', d === dir);
+};
+const clearTimers = () => {
+  clearTimeout(g?.hold);
+  clearInterval(g?.repeat);
+  clearTimeout(g?.joyTimer);
+  if (g) g.hold = g.repeat = g.joyTimer = 0;
+};
+const joyInterval = () => {
+  const reach = Math.max(40, dpad.clientWidth * 0.32);
+  const f = Math.min(1, Math.max(0, (g.dist - JOY_START) / reach));
+  return Math.round(JOY_SLOW - f * (JOY_SLOW - JOY_FAST));
+};
+const joyPress = () => {
+  remote.button(g.dir);
+  buzz(10);
+};
+const joyTick = () => {
+  if (!g?.dir) return;
+  joyPress();
+  g.joyTimer = setTimeout(joyTick, joyInterval());
+};
+const placeKnob = (dx, dy) => {
+  const max = dpad.clientWidth * 0.36;
+  const d = Math.hypot(dx, dy);
+  const k = d > max ? max / d : 1;
+  knob.style.transform = `translate(-50%, -50%) translate(${dx * k}px, ${dy * k}px)`;
+};
+const endGesture = (e, tap) => {
+  if (!g || (e && e.pointerId !== g.id)) return;
+  const was = g;
+  clearTimers();
+  g = null;
+  dpad.classList.remove('joy');
+  lightArrow(null);
+  lastPointerUp = Date.now();
+  if (tap && !was.joy && !was.held && was.key) remote.button(was.key);
 };
 dpad.addEventListener('pointerdown', (e) => {
-  suppressClick = false;
-  held = false;
-  stopHold();
-  downAt = { x: e.clientX, y: e.clientY };
+  if (g || (e.pointerType === 'mouse' && e.button !== 0)) return;
   const b = e.target.closest('[data-dir]');
-  if (!b || b.dataset.dir === 'ENTER') return;
-  const key = b.dataset.dir;
-  holdTimer = setTimeout(() => {
-    held = true;
-    remote.button(key);
-    buzz(5);
-    repeatTimer = setInterval(() => remote.button(key), 120);
-  }, 350);
+  g = { id: e.pointerId, x: e.clientX, y: e.clientY, key: b?.dataset.dir || null, joy: false, held: false, dir: null, dist: 0 };
+  try {
+    dpad.setPointerCapture(e.pointerId);
+  } catch {
+    /* synthetic pointer */
+  }
+  if (g.key && g.key !== 'ENTER') {
+    const key = g.key;
+    g.hold = setTimeout(() => {
+      g.held = true;
+      remote.button(key);
+      buzz(5);
+      g.repeat = setInterval(() => remote.button(key), HOLD_EVERY);
+    }, HOLD_DELAY);
+  }
 });
 dpad.addEventListener('pointermove', (e) => {
-  if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 12) stopHold();
-});
-const endHold = () => {
-  stopHold();
-  downAt = null;
-  if (held) suppressClick = true;
-};
-dpad.addEventListener('pointerup', endHold);
-dpad.addEventListener('pointercancel', endHold);
-dpad.addEventListener('lostpointercapture', stopHold);
-attachSwipe(dpad, (dir) => {
-  if (held) return;
-  suppressClick = true;
-  setTimeout(() => (suppressClick = false), 400);
-  buzz();
-  remote.button(dir);
-});
-dpad.addEventListener('click', (e) => {
-  const b = e.target.closest('[data-dir]');
-  if (suppressClick) {
-    suppressClick = false;
+  if (!g || e.pointerId !== g.id) return;
+  const dx = e.clientX - g.x;
+  const dy = e.clientY - g.y;
+  g.dist = Math.hypot(dx, dy);
+  if (!g.joy) {
+    if (g.dist < JOY_START) return;
+    clearTimers(); // a drag ends hold-to-repeat
+    g.joy = true;
+    // Knob starts where the finger went down, relative to the D-pad centre.
+    const r = dpad.getBoundingClientRect();
+    knob.style.left = `${g.x - r.left}px`;
+    knob.style.top = `${g.y - r.top}px`;
+    dpad.classList.add('joy');
+  }
+  placeKnob(dx, dy);
+  if (g.dist < JOY_START) {
+    // Back in the dead zone: pause until the finger leaves it again.
+    if (g.dir) {
+      clearTimeout(g.joyTimer);
+      g.dir = null;
+      lightArrow(null);
+    }
     return;
   }
+  const dir = joyDir(dx, dy, g.dir);
+  if (dir !== g.dir) {
+    clearTimeout(g.joyTimer);
+    g.dir = dir;
+    lightArrow(dir);
+    joyPress();
+    g.joyTimer = setTimeout(joyTick, joyInterval());
+  }
+});
+dpad.addEventListener('pointerup', (e) => endGesture(e, true));
+dpad.addEventListener('pointercancel', (e) => endGesture(e, false));
+dpad.addEventListener('lostpointercapture', (e) => endGesture(e, false));
+// Pointer taps are handled on pointerup (capture retargets the click); click stays for keyboard use.
+dpad.addEventListener('click', (e) => {
+  if (Date.now() - lastPointerUp < 600) return;
+  const b = e.target.closest('[data-dir]');
   if (b) remote.button(b.dataset.dir);
 });
 dpad.addEventListener('contextmenu', (e) => e.preventDefault());
