@@ -5,9 +5,17 @@ It talks to the TV directly over LG's local websocket API (SSAP), so it needs no
 account. Built for an LG OLED48CX6LB (webOS 5) and a Raspberry Pi 4 running HA OS. It should work
 on any webOS TV from 2018 onwards.
 
-> **Status:** the backend is done and tested against a mock TV. The UI is a plain placeholder test page
-> until a design direction is picked. Nothing has been tried on the real TV yet. See
-> [What's verified](#whats-verified-and-whats-not).
+> **Status:** backend and phone UI done, tested against a mock TV. Nothing has been tried on the
+> real TV yet. See [What's verified](#whats-verified-and-whats-not).
+
+## The app
+
+One screen, made for the thumb. At the top are Power, then Home / Keyboard / Mute / More, your
+favourite apps (with *All apps* first), and the Buttons / Touchpad / Mini TV tabs. Below those is the big
+D-pad (or the touchpad, or the mini TV). Under that are Back plus the volume slider, and at the very
+bottom are Search plus the now-playing card with play/pause. *More* has every other Magic Remote key,
+the inputs, screen off, the Home Assistant shortcuts and the theme. The theme turns dark automatically
+when Home Assistant's movie mode is on. When the TV is off, the whole screen is one power button.
 
 ## Features
 
@@ -55,11 +63,12 @@ on any webOS TV from 2018 onwards.
 | `tv_mac` | read from TV | wired or Wi-Fi MAC for WoL |
 | `port` | 8765 | port the phone app is served on (host network) |
 | `wol_broadcast` | 255.255.255.255 | e.g. `192.168.1.255` for a directed broadcast |
-| `favorites` | Netflix, YouTube, Disney+, Prime Video, Spotify, NPO Start | app ids **or app titles** (NPO Start's id isn't published) for the launcher row |
+| `favorites` | Netflix, YouTube, Videoland, NPO Start | app ids **or app titles** (Videoland's and NPO Start's ids aren't published) for the launcher row; everything else is under *All apps* |
 | `mini_tv` | false | enable the experimental live screenshot view |
 | `mini_tv_interval_ms` | 1000 | screenshot interval |
 | `pointer_scale` | 1 | tap-to-click calibration for the mini TV (pointer acceleration differs per firmware) |
 | `ha_shortcuts` | [] | list of `{name, entity_id, icon?}`. `scene.*`/`script.*` are turned on, everything else is toggled. |
+| `theme_entity` | `input_boolean.movie_mode` | when this entity is `on`, the app switches to its dark theme (Theme: Auto) |
 | `ha_url` / `ha_token` | empty | only if you don't want the Supervisor API (e.g. running outside HA) |
 | `log_level` | info | |
 
@@ -111,7 +120,7 @@ adds a little latency but is fine.
 - `GET /api/icon/<appId>`: app icon proxied from the TV. Only icons the TV listed, so this is not an open proxy.
 - `GET /api/capture.jpg`: latest mini-TV frame
 - `POST /api/command`: same JSON as the websocket
-- `WS /ws`: the server pushes `hello`, `state`, `apps`, `inputs`, `keyboard`, `capture` and `shortcuts`. The client sends
+- `WS /ws`: the server pushes `hello`, `state`, `apps`, `inputs`, `keyboard`, `capture`, `shortcuts` and `ambient` (movie mode). The client sends
   commands with an optional `id` and gets back `{type:'result', id, ok, data|error}`. Commands:
   - `button {name}`
   - `move {dx,dy,drag?}`, `click`, `scroll {dx,dy}`
@@ -129,9 +138,8 @@ adds a little latency but is fine.
 ```bash
 cd webos-remote/app
 npm install
-npm test                  # mock SSAP TV: pairing, keys, IME, status, WoL, search, capture, server
-node test/mock-tv.js      # prints its port; then:
-TV_HOST=127.0.0.1 TV_WS_PORT=<port> TV_WSS_PORT=1 DATA_DIR=./data-dev OPTIONS_PATH=none PORT=8765 npm start
+npm test                  # mock SSAP TV: pairing, keys, IME, status, WoL, search, capture, server, theme
+node test/dev-server.mjs  # mock TV + the add-on on http://127.0.0.1:8765 (stdin: kb, kb0, off, on, play, pause, app <id>)
 ```
 
 Layout: `repository.yaml` (HA add-on repository) and `webos-remote/`, which holds the add-on

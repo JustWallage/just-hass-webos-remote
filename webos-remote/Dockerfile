@@ -12,4 +12,4 @@ COPY app/public ./public
 ENV NODE_ENV=production
 CMD ["node", "/app/src/main.js"]
 
-LABEL io.hass.type="addon" io.hass.version="0.1.0"
+LABEL io.hass.type="addon" io.hass.version="0.2.0"

@@ -27,6 +27,10 @@ export class MockTv extends EventEmitter {
     this.apps = [
       { id: 'netflix', title: 'Netflix', icon: null },
       { id: 'youtube.leanback.v4', title: 'YouTube', icon: null },
+      { id: 'com.videoland.app', title: 'Videoland', icon: null },
+      { id: 'nl.npo.start', title: 'NPO Start', icon: null },
+      { id: 'spotify-beehive', title: 'Spotify', icon: null },
+      { id: 'com.disney.disneyplus-prod', title: 'Disney+', icon: null },
       { id: 'com.webos.app.home', title: 'Home', icon: null },
     ];
   }
@@ -46,6 +50,7 @@ export class MockTv extends EventEmitter {
     });
     this.wss = new WebSocketServer({ noServer: true });
     this.http.on('upgrade', (req, socket, head) => {
+      if (this.offline) return socket.destroy();
       this.wss.handleUpgrade(req, socket, head, (ws) => {
         if (req.url === '/resources/pointer') this.onPointer(ws);
         else this.onMain(ws);

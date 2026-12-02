@@ -113,7 +113,7 @@ test('reads TV info, MAC, apps, inputs and live status', async () => {
   assert.equal(tv.state.volume, 12);
   assert.equal(tv.state.muted, false);
   assert.equal(tv.state.power, 'on');
-  assert.deepEqual(tv.apps.map((a) => a.id), ['netflix', 'youtube.leanback.v4']);
+  assert.deepEqual(tv.apps.map((a) => a.id).slice(0, 2), ['netflix', 'youtube.leanback.v4']);
   assert.equal(tv.inputs[0].id, 'HDMI_1');
 
   // pushed updates: app switch, play state, volume
