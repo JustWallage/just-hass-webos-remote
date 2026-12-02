@@ -42,6 +42,8 @@ export const EP = {
 };
 
 const LIVE_TV = 'com.webos.app.livetv';
+// Apps where previous/next track make sense; video apps only get play/pause in the UI.
+const MUSIC_APPS = [/spotify/i, /deezer/i, /tidal/i, /soundcloud/i, /music/i, /radio/i];
 
 export class SsapError extends Error {
   constructor(message, payload) {
@@ -57,6 +59,7 @@ function initialState() {
     pairingError: null,
     appId: null,
     appTitle: null,
+    appKind: null, // music | tv | app (music apps get skip buttons in the UI)
     playState: null, // playing | paused | null (webOS media pipeline state, not all apps expose it)
     mediaTitle: null, // only live TV programme info so far (apps don't expose titles over SSAP)
     channel: null,
@@ -493,7 +496,9 @@ export class TvClient extends EventEmitter {
 
   onForegroundApp(p) {
     const appId = p.appId || null;
-    const changes = { appId, appTitle: appId ? this.appTitles.get(appId) || appId : null };
+    const title = appId ? this.appTitles.get(appId) || appId : null;
+    const appKind = !appId ? null : appId === LIVE_TV ? 'tv' : MUSIC_APPS.some((r) => r.test(appId) || r.test(title)) ? 'music' : 'app';
+    const changes = { appId, appTitle: title, appKind };
     if (appId !== this.state.appId) {
       changes.playState = null;
       changes.mediaTitle = null;

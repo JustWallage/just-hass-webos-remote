@@ -120,6 +120,7 @@ test('reads TV info, MAC, apps, inputs and live status', async () => {
   await tv.launch('netflix');
   await until(() => tv.state.appId === 'netflix');
   assert.equal(tv.state.appTitle, 'Netflix');
+  assert.equal(tv.state.appKind, 'app');
   await tv.media('play');
   await until(() => tv.state.playState === 'playing');
   await tv.media('pause');
