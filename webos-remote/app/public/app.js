@@ -62,9 +62,13 @@ const isHome = (id) => !id || /com\.webos\.app\.home|launcher/i.test(id);
 
 function renderApps() {
   const { favorites } = remote.orderedApps();
+  // One row that never scrolls: up to four favourites, All apps at the right end.
   $('#apps').innerHTML =
-    `<button type="button" class="appb" data-act="sheet" data-arg="apps"><span class="art all">${ic('grid')}</span><span class="nm">All apps</span></button>` +
-    favorites.map((a) => `<button type="button" class="appb" data-act="app" data-arg="${esc(a.id)}">${art(a)}<span class="nm">${esc(a.title)}</span></button>`).join('');
+    favorites
+      .slice(0, 4)
+      .map((a) => `<button type="button" class="appb" data-act="app" data-arg="${esc(a.id)}">${art(a)}<span class="nm">${esc(a.title)}</span></button>`)
+      .join('') +
+    `<button type="button" class="appb" data-act="sheet" data-arg="apps"><span class="art all">${ic('grid')}</span><span class="nm">All apps</span></button>`;
   markCurrentApp();
 }
 function markCurrentApp() {
@@ -78,6 +82,7 @@ function markCurrentApp() {
 
 /* ---------- off / pairing / server down ---------- */
 let waking = 0;
+let wasOn = false;
 function renderMode() {
   const m = !gotHello && S.server !== 'down' ? 'connecting' : remote.mode();
   const on = m === 'on';
@@ -85,11 +90,15 @@ function renderMode() {
   $('#off').hidden = on;
   document.body.dataset.mode = m;
   if (on) {
+    if (!wasOn) requestAnimationFrame(() => fit());
+    wasOn = true;
     clearTimeout(waking);
     waking = 0;
     $('#bigpow').classList.remove('wait');
     return;
   }
+  wasOn = false;
+  if (kbOpen) closeKeyboard();
   if (m !== 'pairing' && S.sheet) closeSheet();
   const txt = {
     connecting: ['Connecting…', ''],
@@ -146,7 +155,11 @@ function renderNowPlaying() {
   dot.classList.toggle('pz', s.playState === 'paused');
   const pp = $('#np-pp');
   const playing = s.playState === 'playing';
-  pp.innerHTML = ic(playing ? 'pause' : 'play');
+  const ppKey = playing ? 'pause' : 'play';
+  if (pp.dataset.icon !== ppKey) {
+    pp.innerHTML = ic(ppKey);
+    pp.dataset.icon = ppKey;
+  }
   pp.setAttribute('aria-label', playing ? 'Pause' : s.playState === 'paused' ? 'Play' : 'Play or pause');
   $('#np-prev').hidden = !music;
   $('#np-next').hidden = !music;
@@ -157,6 +170,7 @@ const volEl = $('#vol');
 function drawVolume(v, muted) {
   const has = typeof v === 'number';
   volEl.style.setProperty('--p', has ? v : 0);
+  volEl.classList.toggle('zero', !has || v <= 0);
   volEl.classList.toggle('muted', muted);
   for (const n of volEl.querySelectorAll('.vn')) n.textContent = muted ? 'Muted' : has ? v : '–';
   volEl.setAttribute('aria-valuenow', has ? v : 0);
@@ -373,6 +387,7 @@ function setTab(next, { force = false } = {}) {
   $('#surf-buttons').hidden = tab !== 'buttons';
   $('#surf-touch').hidden = tab !== 'touch';
   $('#surf-mini').hidden = tab !== 'mini';
+  fit();
   if (gotHello && miniOk && (prev !== tab || force)) {
     if (tab === 'mini') {
       remote.capture(true);
@@ -387,24 +402,18 @@ document.addEventListener('visibilitychange', () => {
 
 /* ---------- sheets ---------- */
 let opener = null;
-function openSheet(name, { auto = false } = {}) {
+function openSheet(name) {
+  if (kbOpen) closeKeyboard();
   if (S.sheet !== name) opener = document.activeElement;
   S.sheet = name;
   $('#layer').hidden = false;
   for (const el of document.querySelectorAll('.sheet')) el.hidden = el.id !== `sheet-${name}`;
   if (name === 'more') renderMore();
   if (name === 'apps') renderAllApps();
-  if (name === 'kbd') {
-    configureKeyboardInput();
-    $('#kbd-sub').textContent = auto ? 'The TV shows a text field' : 'What you type appears on the TV';
-    kb.open();
-  } else {
-    $(`#sheet-${name} [data-act="close"]`)?.focus({ preventScroll: true });
-  }
+  $(`#sheet-${name} [data-act="close"]`)?.focus({ preventScroll: true });
 }
 function closeSheet() {
   if (!S.sheet) return;
-  if (S.sheet === 'kbd') kb.close();
   S.sheet = null;
   $('#layer').hidden = true;
   for (const el of document.querySelectorAll('.sheet')) el.hidden = true;
@@ -412,7 +421,9 @@ function closeSheet() {
   opener = null;
 }
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && S.sheet) closeSheet();
+  if (e.key !== 'Escape') return;
+  if (kbOpen) closeKeyboard();
+  else if (S.sheet) closeSheet();
 });
 
 function renderAllApps() {
@@ -558,23 +569,145 @@ function renderMore() {
 const KEY_ORDER = Object.keys(KEYS);
 const order = (k) => ({ 0: 10, DASH: 11, ASTERISK: 12 })[k] ?? Number(k);
 
-/* ---------- keyboard ---------- */
+/* ---------- keyboard ----------
+   A hidden input raises the phone keyboard; the text goes to the TV and shows in a small bar at
+   the top. The layout never resizes: its height is fixed in --app-h (see fit()) and the viewport
+   meta asks Chrome to overlay the keyboard. Back (button or gesture) while typing only closes the
+   keyboard: we push a history entry while it is open, and also notice when Android's back hides
+   the keyboard by itself (visual viewport grows back) or the input loses focus. */
 const kbIn = $('#kb-in');
-const kb = attachKeyboard(kbIn, remote, { onEnter: () => closeSheet() });
+const kbo = $('#kbo');
+const kboText = $('#kbo-text');
+let kbOpen = false;
+let kbHist = false;
+let ignorePop = false;
+let kbShown = false; // the soft keyboard was seen taking space (visual viewport shrank)
+function drawKb() {
+  const v = kbIn.value;
+  kboText.textContent = kbIn.type === 'password' ? '•'.repeat(v.length) : v;
+  kboText.classList.toggle('caret', kbOpen && document.activeElement === kbIn);
+}
+const kb = attachKeyboard(kbIn, remote, { onEnter: () => closeKeyboard(), onChange: drawKb });
 function configureKeyboardInput() {
   const k = S.state.keyboard || {};
   kbIn.type = k.hidden ? 'password' : 'text';
   const ct = String(k.contentType || '').toLowerCase();
   kbIn.inputMode = /number|numeric|digit|pin|tel/.test(ct) ? 'numeric' : /url/.test(ct) ? 'url' : /mail/.test(ct) ? 'email' : 'text';
 }
+function openKeyboard({ auto = false } = {}) {
+  if (S.sheet) closeSheet();
+  configureKeyboardInput();
+  $('#kbo-sub').textContent = auto ? 'TV text field · tap here to type' : 'Typing on the TV';
+  if (!kbOpen) {
+    kbOpen = true;
+    kbShown = false;
+    kbo.hidden = false;
+    document.body.classList.add('typing');
+    try {
+      history.pushState({ kb: 1 }, '');
+      kbHist = true;
+    } catch {
+      kbHist = false;
+    }
+    kb.open();
+  } else kbIn.focus({ preventScroll: true });
+  drawKb();
+}
+function closeKeyboard({ fromPop = false } = {}) {
+  if (!kbOpen) return;
+  kbOpen = false;
+  kbShown = false;
+  kbo.hidden = true;
+  document.body.classList.remove('typing');
+  kb.close();
+  if (kbHist && !fromPop) {
+    ignorePop = true;
+    history.back();
+  }
+  kbHist = false;
+  window.scrollTo(0, 0);
+}
+addEventListener('popstate', () => {
+  if (ignorePop) {
+    ignorePop = false;
+    return;
+  }
+  if (kbOpen) closeKeyboard({ fromPop: true });
+});
+kbIn.addEventListener('focus', drawKb);
+kbIn.addEventListener('blur', () => {
+  drawKb();
+  setTimeout(() => {
+    if (kbOpen && document.activeElement !== kbIn) closeKeyboard();
+  }, 250);
+});
+// Buttons in the bar must not steal focus from the input (that would drop the keyboard).
+kbo.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('[data-act="kb-del"], [data-act="kb-focus"]')) e.preventDefault();
+});
+window.visualViewport?.addEventListener('resize', () => {
+  if (!kbOpen) return;
+  const vh = visualViewport.height;
+  if (vh < appH - 120) kbShown = true;
+  else if (kbShown && vh >= appH - 60) closeKeyboard(); // Android back hid the keyboard
+});
 let kbWasOpen = false;
 function syncKeyboard() {
   const open = !!S.state.keyboard?.open;
-  if (open && !kbWasOpen && remote.mode() === 'on') openSheet('kbd', { auto: true });
-  else if (!open && kbWasOpen && S.sheet === 'kbd') closeSheet();
-  else if (open && S.sheet === 'kbd') configureKeyboardInput();
+  if (open && !kbWasOpen && remote.mode() === 'on') openKeyboard({ auto: true });
+  else if (!open && kbWasOpen && kbOpen) closeKeyboard();
+  else if (open && kbOpen) configureKeyboardInput();
   kbWasOpen = open;
 }
+
+/* ---------- size: fill the width, fit the height ---------- */
+let appW = 0;
+let appH = 0;
+function measure(force = false) {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  // A keyboard that shrinks the window (browsers without overlays-content) must not reflow us.
+  if (!force && (kbOpen || document.activeElement === kbIn) && w === appW && h < appH) return;
+  if (!force && w === appW && h === appH) return;
+  appW = w;
+  appH = h;
+  document.documentElement.style.setProperty('--app-h', `${h}px`);
+  fit();
+}
+/**
+ * Pick the control scale --s: as big as the width allows (base design is 358px of content), then
+ * smaller until the D-pad surface is at least ~85% of the content width. Only if that fails even
+ * at a modest scale, cap the shell width (side margins) so nothing scrolls or overlaps.
+ */
+function fit() {
+  const root = document.documentElement.style;
+  const main = $('#main');
+  if (!appW || main.hidden) return;
+  const surf = () => [...document.querySelectorAll('.surf')].find((el) => !el.hidden);
+  const fits = (shellW) => {
+    const el = surf();
+    return !el || el.clientHeight >= 0.85 * (shellW - 32) - 1;
+  };
+  let shellW = appW;
+  const prop = (w) => (w - 32) / 358;
+  let s = Math.min(1.45, prop(shellW) * 1.12);
+  const floor = () => Math.max(0.8, prop(shellW) * 0.9);
+  root.setProperty('--shell-w', '100%');
+  for (let i = 0; i < 60; i++) {
+    root.setProperty('--s', s.toFixed(3));
+    if (fits(shellW)) break;
+    if (s > floor() + 0.001) s = Math.max(floor(), s - 0.03);
+    else {
+      shellW = Math.round(shellW * 0.97);
+      if (shellW < 300) break;
+      root.setProperty('--shell-w', `${shellW}px`);
+      s = floor();
+    }
+  }
+  document.body.dataset.scale = s.toFixed(3);
+}
+addEventListener('resize', () => measure());
+addEventListener('orientationchange', () => setTimeout(() => measure(true), 300));
 
 /* ---------- theme ---------- */
 const darkMq = matchMedia('(prefers-color-scheme: dark)');
@@ -625,6 +758,15 @@ document.addEventListener('click', (e) => {
     case 'sheet':
       openSheet(arg);
       break;
+    case 'kbd':
+      openKeyboard();
+      break;
+    case 'kb-focus':
+      kbIn.focus({ preventScroll: true });
+      break;
+    case 'kb-close':
+      closeKeyboard();
+      break;
     case 'close':
       closeSheet();
       break;
@@ -644,6 +786,9 @@ document.addEventListener('click', (e) => {
     case 'media':
       remote.media(arg);
       break;
+    case 'track':
+      remote.track(arg);
+      break;
     case 'input':
       remote.input(arg);
       closeSheet();
@@ -660,15 +805,8 @@ document.addEventListener('click', (e) => {
       applyTheme();
       renderMore();
       break;
-    case 'kb-enter':
-      kb.enter();
-      break;
     case 'kb-del':
       kb.backspace();
-      kbIn.focus({ preventScroll: true });
-      break;
-    case 'kb-clear':
-      kb.clear();
       kbIn.focus({ preventScroll: true });
       break;
     default:
@@ -689,6 +827,7 @@ remote.on((store, what) => {
       setTab(ls.get('tab', 'buttons'), { force: true });
       applyTheme();
       renderState();
+      fit();
       if (S.sheet === 'more') renderMore();
       break;
     case 'state':
@@ -737,6 +876,7 @@ remote.on((store, what) => {
   $('#deco').innerHTML = `<svg style="right:-14px;top:250px;width:110px;height:150px;opacity:.5" viewBox="-10 -70 140 140"><g transform="rotate(-100 60 0)">${s}</g></svg>`;
 }
 
+measure(true);
 setTab(ls.get('tab', 'buttons'));
 applyTheme();
 renderMode();

@@ -1,5 +1,5 @@
 // UI smoke test (not part of `npm test`): runs the mock TV + the add-on server in-process and drives
-// the phone UI with Playwright/Chromium at 390x844 and 360x740.
+// the phone UI with Playwright/Chromium at 412x915 (Just's phone), 390x844 and 360x740.
 //   node test/ui-smoke.cjs [screenshot-dir]
 // Needs `playwright` resolvable (global install is fine) and its Chromium.
 const fs = require('node:fs');
@@ -58,6 +58,7 @@ const ok = (cond, msg) => {
   const browser = await chromium.launch();
   try {
     for (const [w, h] of [
+      [412, 915],
       [390, 844],
       [360, 740],
     ]) {
@@ -85,7 +86,12 @@ const ok = (cond, msg) => {
         const apps = all('#apps .art');
         const circ = all('.cluster .circ');
         const m = document.querySelector('#main');
+        const sh = r('.shell');
+        const appBtns = [...document.querySelectorAll('#apps .appb')];
         return {
+          shell: { left: sh.left, right: sh.right },
+          lastApp: appBtns.at(-1).dataset.arg,
+          scale: Number(document.body.dataset.scale),
           docScroll: document.scrollingElement.scrollHeight - innerHeight,
           mainScroll: m.scrollHeight - m.clientHeight,
           hScroll: document.scrollingElement.scrollWidth - innerWidth,
@@ -96,10 +102,72 @@ const ok = (cond, msg) => {
         };
       });
       ok(lay.docScroll <= 0 && lay.mainScroll <= 0 && lay.hScroll <= 0, `no page scroll (doc ${lay.docScroll}, main ${lay.mainScroll}, h ${lay.hScroll})`);
-      ok(Object.values(lay.left).every((x) => Math.abs(x - 16) < 1), `left edges at 16: ${JSON.stringify(lay.left)}`);
-      ok(Object.values(lay.right).every((x) => Math.abs(x - (w - 16)) < 1), `right edges at ${w - 16}: ${JSON.stringify(lay.right)}`);
+      const L = lay.shell.left + 16;
+      const R = lay.shell.right - 16;
+      ok(Object.values(lay.left).every((x) => Math.abs(x - L) < 1), `left edges at ${L}: ${JSON.stringify(lay.left)}`);
+      ok(Object.values(lay.right).every((x) => Math.abs(x - R) < 1), `right edges at ${R}: ${JSON.stringify(lay.right)}`);
+      ok(lay.shell.left === 0 && lay.shell.right === w, `fills the full width (shell ${lay.shell.left}-${lay.shell.right}, scale ${lay.scale})`);
       ok(lay.appsOverflow <= 0, `app row fits (${lay.appsOverflow})`);
-      ok(lay.dpad > 200 && lay.dpad <= 318, `D-pad ${Math.round(lay.dpad)}px`);
+      ok(lay.lastApp === 'apps', `All apps is the last button in the row (${lay.lastApp})`);
+      ok(lay.dpad >= 0.8 * (R - L), `D-pad ${Math.round(lay.dpad)}px fills the width (${Math.round(R - L)})`);
+
+      // volume 0: no fill at all; 1: a fill again
+      mock.answer('audio/setVolume', { volume: 0 });
+      await page.waitForFunction(() => document.querySelector('#vol .vn').textContent === '0');
+      const fill0 = await page.evaluate(() => {
+        const f = document.querySelector('#vol .fill');
+        const cs = getComputedStyle(f);
+        return { vis: cs.visibility, clip: cs.clipPath, zero: document.querySelector('#vol').classList.contains('zero') };
+      });
+      ok(fill0.zero && fill0.vis === 'hidden' && /inset\(0px 100%/.test(fill0.clip), `volume 0 shows no fill (${JSON.stringify(fill0)})`);
+      mock.answer('audio/setVolume', { volume: 3 });
+      await page.waitForFunction(() => document.querySelector('#vol .vn').textContent === '3');
+      const fill3 = await page.evaluate(() => {
+        const cs = getComputedStyle(document.querySelector('#vol .fill'));
+        return { vis: cs.visibility, clip: cs.clipPath };
+      });
+      ok(fill3.vis === 'visible' && /inset\(0px 97%/.test(fill3.clip), `volume 3 fills 3% (${JSON.stringify(fill3)})`);
+
+      // keyboard: layout never moves, top bar shows the text, back only closes the keyboard
+      const geo = () =>
+        page.evaluate(() => {
+          const q = (s) => {
+            const b = document.querySelector(s).getBoundingClientRect();
+            return [Math.round(b.top), Math.round(b.bottom), Math.round(b.width)];
+          };
+          return { back: q('.c1 .wide'), vol: q('#vol'), dpad: q('#dpad'), np: q('#np'), hd: q('.hd') };
+        });
+      const g0 = await geo();
+      ok(g0.np[1] <= h && g0.back[1] <= h, `bottom rows on screen (${g0.np[1]} <= ${h})`);
+      await page.click('[data-act="kbd"]');
+      await page.waitForSelector('#kbo:not([hidden])');
+      ok(await page.evaluate(() => document.activeElement.id === 'kb-in'), 'Keyboard button focuses the hidden input');
+      ok(await page.isHidden('#layer'), 'no sheet for the keyboard');
+      // a browser without overlays-content shrinks the window for the keyboard
+      await page.setViewportSize({ width: w, height: h - 320 });
+      await sleep(150);
+      ok(JSON.stringify(await geo()) === JSON.stringify(g0), 'layout unchanged while the keyboard is up');
+      mock.state.text = '';
+      await page.keyboard.type('abc');
+      await until(() => mock.state.text === 'abc', 'typed abc');
+      ok((await page.textContent('#kbo-text')) === 'abc', 'top bar shows what is typed');
+      const tvPresses = mock.pointerFrames.length;
+      await page.goBack(); // Android back / back gesture
+      await page.waitForSelector('#kbo', { state: 'hidden' });
+      ok(mock.pointerFrames.length === tvPresses, 'back while typing only closes the keyboard (no key to the TV)');
+      ok(await page.evaluate(() => document.activeElement.id !== 'kb-in'), 'input blurred');
+      await page.setViewportSize({ width: w, height: h });
+      await sleep(150);
+      ok(JSON.stringify(await geo()) === JSON.stringify(g0), 'layout restored after closing (back)');
+      await page.click('[data-act="kbd"]');
+      await page.waitForSelector('#kbo:not([hidden])');
+      await page.setViewportSize({ width: w, height: h - 320 });
+      await page.click('[data-act="kb-close"]');
+      await page.waitForSelector('#kbo', { state: 'hidden' });
+      await page.setViewportSize({ width: w, height: h });
+      await sleep(150);
+      ok(JSON.stringify(await geo()) === JSON.stringify(g0), 'layout restored after closing (X)');
+      ok((await page.evaluate(() => history.state)) === null, 'no leftover history entry');
       await shot('main');
 
       // D-pad tap, hold repeat, swipe
@@ -159,22 +227,26 @@ const ok = (cond, msg) => {
       await page.click('[data-act="search"]');
       await until(() => frames('LEFT') > b4.l, 'search macro pressed keys');
       mock.keyboard(true);
-      await page.waitForSelector('#sheet-kbd:not([hidden])');
-      ok(true, 'keyboard sheet opened by itself');
+      await page.waitForSelector('#kbo:not([hidden])');
+      ok(true, 'keyboard bar opened by itself');
       ok(await page.evaluate(() => document.activeElement.id === 'kb-in'), 'input focused');
-      if (w === 390) await shot('keyboard');
+      if (w === 412) await shot('keyboard');
       mock.state.text = '';
       await page.keyboard.type('dune');
       await until(() => mock.state.text === 'dune', 'typed dune');
       ok(true, 'typing reaches the TV');
       const enters = reqs('com.webos.service.ime/sendEnterKey');
-      await page.click('[data-act="kb-enter"]');
+      await page.keyboard.press('Enter');
       await until(() => reqs('com.webos.service.ime/sendEnterKey') === enters + 1, 'enter');
-      ok(await page.isHidden('#layer'), 'Enter sent and sheet closed');
+      await page.waitForSelector('#kbo', { state: 'hidden' });
+      ok(true, 'Enter sent and keyboard closed');
       const okb = frames('ENTER');
       await page.click('#dpad .ok');
       await until(() => frames('ENTER') === okb + 1, 'OK');
       ok(true, 'OK sends ENTER');
+      await page.click('#np-pp');
+      await until(() => mock.state.playState === 'paused', 'unknown state: first tap pauses');
+      await page.waitForFunction(() => document.querySelector('#np-sub').textContent === 'Paused');
       await page.click('#np-pp');
       await until(() => mock.state.playState === 'playing', 'play');
       await page.waitForFunction(() => document.querySelector('#np-sub').textContent === 'Playing');
@@ -183,10 +255,10 @@ const ok = (cond, msg) => {
       mock.keyboard(false);
       await sleep(200);
       mock.keyboard(true);
-      await page.waitForSelector('#sheet-kbd:not([hidden])');
+      await page.waitForSelector('#kbo:not([hidden])');
       mock.keyboard(false);
-      await page.waitForSelector('#layer', { state: 'hidden' });
-      ok(true, 'keyboard sheet closes when the TV field closes');
+      await page.waitForSelector('#kbo', { state: 'hidden' });
+      ok(true, 'keyboard bar closes when the TV field closes');
       await page.click('#tabs [data-arg="mini"]');
       await page.waitForFunction(() => /Netflix blocks screenshots/.test(document.querySelector('#mini-msg').textContent));
       ok(true, 'DRM explanation for Netflix in mini TV');
@@ -196,8 +268,18 @@ const ok = (cond, msg) => {
       mock.setApp('spotify-beehive');
       await page.waitForSelector('#np-next:not([hidden])');
       ok(await page.isVisible('#np-prev'), 'skip buttons for Spotify');
+      const chUp = frames('CHANNELUP');
       await page.click('#np-next');
-      await until(() => reqs('media.controls/fastForward') > 0, 'next');
+      await until(() => frames('CHANNELUP') === chUp + 1, 'next');
+      ok(true, 'next track = CHANNELUP (not a seek)');
+      // Spotify reports no play state: the button still toggles and shows pause while playing
+      mock.silentMedia = true;
+      await page.click('#np-pp');
+      await page.waitForFunction(() => document.querySelector('#np-pp').getAttribute('aria-label') === 'Play');
+      await page.click('#np-pp');
+      await page.waitForFunction(() => document.querySelector('#np-pp').getAttribute('aria-label') === 'Pause');
+      ok((await page.innerHTML('#np-pp')).includes('#i-pause'), 'Spotify: play/pause toggles and shows the pause icon');
+      mock.silentMedia = false;
       mock.setApp('netflix');
       await page.waitForSelector('#np-next', { state: 'hidden' });
 

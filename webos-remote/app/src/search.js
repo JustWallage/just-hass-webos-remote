@@ -13,14 +13,16 @@ export const SEARCH_STRATEGIES = {
     name: 'YouTube',
     kind: 'launch',
     status: 'experimental',
-    // LG voice search launches YouTube with contentTarget {intent:'SearchContent', intentParam}
-    // (seen by webosbrew/youtube-webos). Without a query we open the search page via the TV URL
-    // form youtube-webos rebuilds from that intent. Verify on the CX.
+    // The webOS YouTube app is youtube.com/tv (leanback) and takes params.contentTarget: a string
+    // starting with the YouTube origin is loaded as the URL (webosbrew/youtube-webos handleLaunch
+    // mirrors the stock app). The leanback search page is the #/search route. v0.2's hash form
+    // (#/?launch=search&va=search) did nothing on Just's CX. A query uses the same route with q=.
+    // Launching a running app relaunches it with the new target.
     build: (query) => ({
       params: {
         contentTarget: query
-          ? { intent: 'SearchContent', intentParam: query }
-          : 'https://www.youtube.com/tv#/?launch=search&va=search&inApp=true',
+          ? `https://www.youtube.com/tv#/search?q=${encodeURIComponent(query)}`
+          : 'https://www.youtube.com/tv#/search',
       },
     }),
   },
@@ -28,9 +30,23 @@ export const SEARCH_STRATEGIES = {
     name: 'Netflix',
     kind: 'macro',
     status: 'experimental',
-    // No public search deep link. Netflix opens on the profile picker or home; from home the
-    // left menu has Search at the top: BACK opens the menu, UP x6 reaches the top item.
-    steps: [{ launch: true }, wait(4500), 'LEFT', wait(400), 'UP', 'UP', 'UP', 'UP', 'UP', 'UP', wait(300), 'ENTER'],
+    // No public search deep link. In v0.2 the macro started with LEFT/UP/ENTER while a title was
+    // playing: in the player those seek/show controls/play, so it opened the current title.
+    // Now: if Netflix is already open, one BACK first to leave the player (on the browse rows
+    // BACK moves focus to the left menu; a second BACK could ask to exit, so only one). Then
+    // LEFT x2 into the menu, UP x8 to its top item (Search), ENTER.
+    steps: [
+      { launch: true },
+      wait(6000),
+      { ifOpen: ['BACK', wait(1500)] },
+      'LEFT',
+      wait(500),
+      'LEFT',
+      wait(500),
+      'UP', 'UP', 'UP', 'UP', 'UP', 'UP', 'UP', 'UP',
+      wait(400),
+      'ENTER',
+    ],
   },
   'com.disney.disneyplus-prod': {
     name: 'Disney+',
@@ -93,14 +109,19 @@ export async function runSearch(tv, { appId, query, sleep = (ms) => new Promise(
     return { appId: id, kind: s.kind, status: s.status, queryApplied: !!query };
   }
   const alreadyOpen = tv.state.appId === id;
-  for (const step of s.steps) {
-    if (typeof step === 'string') await tv.button(step);
-    else if (step.launch) {
-      if (!alreadyOpen) await tv.launch(id);
-    } else if (step.wait) {
-      if (alreadyOpen && step.wait > 1000) continue; // app already running: no splash to wait for
-      await sleep(step.wait);
+  const run = async (steps) => {
+    for (const step of steps) {
+      if (typeof step === 'string') await tv.button(step);
+      else if (step.launch) {
+        if (!alreadyOpen) await tv.launch(id);
+      } else if (step.ifOpen) {
+        if (alreadyOpen) await run(step.ifOpen);
+      } else if (step.wait) {
+        if (alreadyOpen && step.wait > 3000) continue; // app already running: no splash to wait for
+        await sleep(step.wait);
+      }
     }
-  }
+  };
+  await run(s.steps);
   return { appId: id, kind: s.kind, status: s.status, queryApplied: false };
 }

@@ -142,6 +142,7 @@ export class MockTv extends EventEmitter {
       case 'com.webos.applicationManager/getForegroundAppInfo':
         return { appId: this.state.appId, windowId: '', processId: '' };
       case 'com.webos.media/getForegroundAppInfo':
+        if (this.silentMedia) return { foregroundAppInfo: [] };
         return { foregroundAppInfo: this.state.playState ? [{ appId: this.state.appId, playState: this.state.playState }] : [] };
       case 'audio/getVolume':
         return { volumeStatus: { volume: this.state.volume, muteStatus: this.state.muted, soundOutput: 'external_optical' } };
@@ -210,6 +211,7 @@ export class MockTv extends EventEmitter {
 
   setPlay(playState) {
     this.state.playState = playState;
+    if (this.silentMedia) return; // like Spotify: the media pipeline never reports it
     this.push('com.webos.media/getForegroundAppInfo', { foregroundAppInfo: [{ appId: this.state.appId, playState }] });
   }
 

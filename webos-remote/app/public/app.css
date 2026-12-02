@@ -76,12 +76,18 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
   stroke-linecap: round; stroke-linejoin: round; flex: none; pointer-events: none;
 }
 
-/* ---------- shell: fills the phone screen, centred column on bigger screens ---------- */
+/* ---------- shell: fills the phone screen ----------
+   Height comes from --app-h (set once by app.js from the window, not from the visual viewport),
+   so the soft keyboard never resizes or shifts the layout. --s scales every control: app.js picks
+   the largest scale that fills the width and still fits the height (no scrolling); only when even
+   full width would be too tall does it cap --shell-w, which leaves side margins. */
+:root { --s: 1; --shell-w: 100%; --app-h: 100dvh; }
 .shell {
   position: relative;
   height: 100vh;
-  height: 100dvh;
-  max-width: 480px;
+  height: var(--app-h);
+  width: 100%;
+  max-width: var(--shell-w);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -96,27 +102,29 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: max(12px, env(safe-area-inset-top, 0px)) max(var(--gut), env(safe-area-inset-right, 0px))
-    calc(16px + env(safe-area-inset-bottom, 0px)) max(var(--gut), env(safe-area-inset-left, 0px));
-  overflow-y: auto; /* only as a last resort on very short screens; the D-pad shrinks first */
-  scrollbar-width: none;
+  gap: calc(8px * var(--s));
+  padding: max(10px, env(safe-area-inset-top, 0px)) max(var(--gut), env(safe-area-inset-right, 0px))
+    calc(14px + env(safe-area-inset-bottom, 0px)) max(var(--gut), env(safe-area-inset-left, 0px));
+  overflow: hidden;
 }
-.main::-webkit-scrollbar { display: none; }
 
 /* ---------- control-center language ---------- */
 .circ {
   width: 64px; height: 64px; border-radius: 50%; background: var(--tile);
   display: grid; place-items: center; color: var(--pink); box-shadow: 0 0 0 1px var(--line2); padding: 0;
 }
+.main .circ { width: calc(64px * var(--s)); height: calc(64px * var(--s)); }
+.main .i { width: calc(26px * var(--s)); height: calc(26px * var(--s)); }
 .circ.on { background: var(--acc); color: var(--accInk); box-shadow: 0 0 18px var(--glow); }
 .circ.sm { width: 56px; height: 56px; }
 .circ.pri { background: var(--acc); color: var(--accInk); box-shadow: 0 0 22px var(--glow); }
 .circ.pri .i { width: 30px; height: 30px; }
+.main .circ.pri .i { width: calc(30px * var(--s)); height: calc(30px * var(--s)); }
 .ct {
   display: grid; justify-items: center; align-content: end; gap: 5px; background: none !important;
   padding: 0; font-size: 13px; font-weight: 600; color: var(--pmut); line-height: 1.1;
 }
+.main .ct { gap: calc(5px * var(--s)); font-size: calc(13px * var(--s)); }
 .ct:focus-visible { outline: 0; }
 .ct:focus-visible .circ { outline: 3px solid var(--acc); outline-offset: 2px; }
 .wide {
@@ -125,29 +133,31 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
   font-weight: 700; font-size: 17px; box-shadow: 0 0 0 1px var(--line2); flex: 1; text-align: left;
 }
 .wide .ic { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--icbg); flex: none; }
+.main .wide { min-height: calc(64px * var(--s)); border-radius: calc(32px * var(--s)); font-size: calc(17px * var(--s)); gap: calc(10px * var(--s)); padding: 0 calc(16px * var(--s)); }
+.main .wide .ic { width: calc(44px * var(--s)); height: calc(44px * var(--s)); }
 
 /* top zone */
-.hd { display: flex; align-items: center; gap: 10px; min-height: 56px; flex: none; }
-.hd .plant { width: 44px; height: 44px; color: var(--leaf); flex: none; }
-.hd-t { flex: 1; margin: 0; font-size: 21px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+.hd { display: flex; align-items: center; gap: 10px; min-height: calc(52px * var(--s)); flex: none; }
+.hd .plant { width: calc(42px * var(--s)); height: calc(42px * var(--s)); color: var(--leaf); flex: none; }
+.hd-t { flex: 1; margin: 0; font-size: calc(21px * var(--s)); font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
 .pow {
-  width: 56px; height: 56px; border-radius: 50%; background: var(--tile); display: grid;
+  width: calc(56px * var(--s)); height: calc(56px * var(--s)); border-radius: 50%; background: var(--tile); display: grid;
   place-items: center; color: var(--pink); box-shadow: 0 0 0 1px var(--line2); padding: 0;
 }
 .cluster { display: flex; justify-content: space-between; align-items: end; flex: none; }
-.cluster .ct { width: 64px; }
+.cluster .ct { width: calc(64px * var(--s)); }
 
-/* apps */
+/* apps: one row that never scrolls: favourites, then All apps at the right end */
 .apps {
-  display: flex; justify-content: space-between; gap: 8px; overflow-x: auto; padding: 7px 0 2px;
-  margin-top: -3px; scrollbar-width: none; flex: none; scroll-snap-type: x proximity;
+  display: flex; justify-content: space-between; gap: 8px;
+  padding: 6px 0 2px; margin-top: -2px; flex: none; overflow: visible;
 }
-.apps::-webkit-scrollbar { display: none; }
 .appb {
   display: grid; justify-items: center; gap: 5px; background: none !important; padding: 0;
-  font-size: 13px; font-weight: 600; color: var(--pmut); scroll-snap-align: start; flex: none;
-  width: min(64px, calc((100% - 32px) / 5)); line-height: 1.1; text-align: center;
+  font-size: 13px; font-weight: 600; color: var(--pmut); flex: none; width: 100%; line-height: 1.1; text-align: center;
 }
+.apps .appb { width: min(calc(76px * var(--s)), calc((100% - 32px) / 5)); }
+.main .appb { font-size: calc(13px * var(--s)); gap: calc(5px * var(--s)); }
 .appb .nm { display: block; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .art {
   position: relative; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
@@ -156,11 +166,12 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
 }
 .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .art .i { width: 22px; height: 22px; }
-.appb .art { width: 100%; height: auto; aspect-ratio: 1; border-radius: 20px; font-size: 18px; }
+.main .art { width: calc(40px * var(--s)); height: calc(40px * var(--s)); }
+.appb .art, .main .appb .art { width: 100%; height: auto; aspect-ratio: 1; border-radius: 30%; font-size: calc(18px * var(--s)); }
 .appb.cur .art { overflow: visible; box-shadow: 0 0 0 3px var(--pbg), 0 0 0 6px var(--acc); }
-.appb.cur .art img { border-radius: 20px; }
+.appb.cur .art img { border-radius: 30%; }
 .appb .all { background: var(--tile); color: var(--pink); box-shadow: 0 0 0 1px var(--line2); }
-.appb .all .i { width: 26px; height: 26px; }
+.appb .all .i { width: calc(26px * var(--s)); height: calc(26px * var(--s)); }
 .appb:focus-visible { outline: 0; }
 .appb:focus-visible .art { outline: 3px solid var(--acc); outline-offset: 2px; }
 
@@ -170,49 +181,51 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
   border-radius: 30px; background: var(--tile); box-shadow: 0 0 0 1px var(--line2); flex: none;
 }
 .seg button {
-  min-height: 48px; border-radius: 26px; background: none; font-weight: 600; font-size: 15px;
+  min-height: calc(46px * var(--s)); border-radius: 26px; background: none; font-weight: 600; font-size: calc(15px * var(--s));
   display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--pmut); padding: 0 4px;
   white-space: nowrap;
 }
-.seg button .i { width: 22px; height: 22px; }
+.seg button .i { width: calc(22px * var(--s)); height: calc(22px * var(--s)); }
 .seg button[aria-pressed='true'] { background: var(--segon); color: var(--pink); }
 
-/* bottom zone: surface (D-pad / touchpad / mini TV) shrinks with the height that is left */
-.zone { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; min-height: 0; }
+/* bottom zone: surface (D-pad / touchpad / mini TV) takes all the height that is left */
+.zone { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: calc(8px * var(--s)); min-height: 0; }
 .surf { flex: 1; min-height: 120px; container-type: size; display: grid; place-items: center; }
-.row { display: flex; gap: 10px; align-items: center; flex: none; }
+.row { display: flex; gap: calc(10px * var(--s)); align-items: center; flex: none; }
 .c1 { flex: 1; display: flex; }
 .c2 { flex: 2; display: flex; }
 
 .dpad {
-  position: relative; width: min(318px, 100cqw, 100cqh); aspect-ratio: 1; border-radius: 50%;
+  position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1; border-radius: 50%;
   touch-action: none; background: radial-gradient(circle, var(--ring) 61%, var(--ring2) 62%);
-  box-shadow: 0 0 0 1px var(--line2);
+  box-shadow: 0 0 0 1px var(--line2); container-type: inline-size;
 }
 .dpad .dp { position: absolute; background: none; display: grid; place-items: center; color: var(--pink); border-radius: 40%; padding: 0; }
-.dpad .dp .i { width: 36px; height: 36px; stroke-width: 2.6; }
+.dpad .dp .i { width: 11cqw; height: 11cqw; stroke-width: 2.6; }
 .dp.up { left: 30%; top: 2%; width: 40%; height: 28%; }
 .dp.dn { left: 30%; bottom: 2%; width: 40%; height: 28%; }
 .dp.lf { top: 30%; left: 2%; width: 28%; height: 40%; }
 .dp.rt { top: 30%; right: 2%; width: 28%; height: 40%; }
 .dpad .ok {
   position: absolute; left: 31%; top: 31%; width: 38%; height: 38%; border-radius: 50%;
-  background: var(--acc); color: var(--accInk); font-weight: 800; font-size: 24px; box-shadow: 0 0 28px var(--glow); padding: 0;
+  background: var(--acc); color: var(--accInk); font-weight: 800; font-size: 7.5cqw; box-shadow: 0 0 28px var(--glow); padding: 0;
 }
 
-/* volume: number inside the track */
+/* volume: number inside the track; the fill is exactly the volume (0 = no fill at all) */
 .trk {
-  position: relative; height: 64px; border-radius: 32px; background: var(--trk); overflow: hidden;
+  --h: calc(64px * var(--s));
+  position: relative; height: var(--h); border-radius: calc(var(--h) / 2); background: var(--trk); overflow: hidden;
   touch-action: none; cursor: grab; flex: 1; box-shadow: 0 0 0 1px var(--line2);
 }
 .trk .lay { position: absolute; inset: 0; color: var(--pmut); pointer-events: none; }
-.trk .fill { background: var(--trkfill); color: var(--trkic); clip-path: inset(0 calc(100% - max(64px, var(--p, 0) * 1%)) 0 0 round 32px); }
+.trk .fill { background: var(--trkfill); color: var(--trkic); clip-path: inset(0 calc(100% - var(--p, 0) * 1%) 0 0 round calc(var(--h) / 2)); }
+.trk.zero .fill { visibility: hidden; }
 .trk.muted .fill { opacity: 0.4; }
-.trk .end { position: absolute; top: 0; bottom: 0; width: 60px; display: grid; place-items: center; }
+.trk .end { position: absolute; top: 0; bottom: 0; width: calc(60px * var(--s)); display: grid; place-items: center; }
 .trk .lo { left: 0; }
 .trk .hi { right: 0; }
 .trk .vn {
-  position: absolute; inset: 0; display: grid; place-items: center; font-size: 20px; font-weight: 700;
+  position: absolute; inset: 0; display: grid; place-items: center; font-size: calc(20px * var(--s)); font-weight: 700;
   font-variant-numeric: tabular-nums; letter-spacing: -0.01em;
 }
 .trk .lay:first-child .vn { color: var(--pink); }
@@ -222,16 +235,16 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
 
 /* now playing */
 .npc {
-  display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 4px 4px 4px 10px;
-  border-radius: 32px; background: var(--tile); box-shadow: 0 0 0 1px var(--line2); flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: calc(10px * var(--s)); min-height: calc(64px * var(--s)); padding: 4px 4px 4px 10px;
+  border-radius: calc(32px * var(--s)); background: var(--tile); box-shadow: 0 0 0 1px var(--line2); flex: 1; min-width: 0;
 }
 .np-t { display: grid; line-height: 1.2; flex: 1; min-width: 0; }
-.np-t b { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+.np-t b { font-size: calc(16px * var(--s)); font-weight: 700; display: flex; align-items: center; gap: 6px; }
 .np-t b span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.np-t > span { font-size: 13px; color: var(--pmut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np-t > span { font-size: calc(13px * var(--s)); color: var(--pmut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .trans { display: flex; gap: 4px; flex: none; align-items: center; }
-.npc .circ { width: 56px; height: 56px; }
-.npc .circ.sk { width: 48px; height: 48px; box-shadow: none; background: var(--icbg); }
+.main .npc .circ { width: calc(56px * var(--s)); height: calc(56px * var(--s)); }
+.main .npc .circ.sk { width: calc(48px * var(--s)); height: calc(48px * var(--s)); box-shadow: none; background: var(--icbg); }
 .ld { width: 9px; height: 9px; border-radius: 50%; background: var(--acc); flex: none; animation: pulse 1.4s ease-in-out infinite; }
 .ld.pz { animation: none; background: var(--pmut); }
 @keyframes pulse { 50% { transform: scale(0.6); opacity: 0.45; } }
@@ -330,24 +343,34 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
 .theme button[aria-pressed='true'] { background: var(--acc); color: var(--accInk); }
 .sec .note { margin: 0 4px; font-size: 13px; color: var(--pmut); }
 
-/* keyboard sheet */
-.kb-field {
-  display: flex; align-items: center; gap: 10px; background: var(--tile); border-radius: 22px;
-  padding: 6px 6px 6px 16px; box-shadow: 0 0 0 1px var(--line2);
+/* keyboard: a hidden input raises the phone keyboard; the text shows on the TV and in this
+   small bar at the top. The bar overlays the remote, so nothing below moves. */
+.kb-in {
+  position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0;
+  font-size: 16px; /* >= 16px: iOS doesn't zoom */ color: transparent; background: transparent; caret-color: transparent;
+  pointer-events: none; z-index: -1;
 }
-.kb-field:focus-within { box-shadow: 0 0 0 3px var(--acc); }
-.kb-field input {
-  flex: 1; font: 600 20px/1.2 inherit; font-family: inherit; color: var(--pink); background: none; border: 0;
-  outline: none; min-height: 48px; width: 100%; -webkit-user-select: text; user-select: text;
+.kbo {
+  position: fixed; z-index: 15; left: 50%; transform: translateX(-50%);
+  top: max(8px, env(safe-area-inset-top, 0px)); width: calc(min(100vw, var(--shell-w)) - 2 * var(--gut));
+  display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; border-radius: 28px;
+  background: var(--sheet); color: var(--pink); box-shadow: 0 0 0 3px var(--acc), 0 10px 30px rgba(10, 6, 4, 0.3);
+  animation: drop 0.2s ease-out;
 }
-.kb-field input::placeholder { color: var(--acc); opacity: 1; }
-.kb-field input:focus::placeholder { color: var(--pmut); }
-.kb-bot { display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px; }
-.kb-bot button {
-  min-height: 58px; border-radius: 29px; background: var(--tile); font-weight: 700; font-size: 16px; display: flex;
-  align-items: center; justify-content: center; gap: 8px; color: var(--pink); box-shadow: 0 0 0 1px var(--line2);
+@keyframes drop { from { transform: translate(-50%, -16px); opacity: 0; } }
+.kbo > .i { color: var(--acc); }
+.kbo-t { flex: 1; min-width: 0; display: grid; line-height: 1.2; cursor: text; }
+.kbo-t small { font-size: 12px; font-weight: 600; color: var(--pmut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kbo-t b {
+  font-size: 19px; font-weight: 600; white-space: pre; overflow: hidden; min-height: 1.2em;
+  display: flex; justify-content: flex-end; /* long text: the end (where you type) stays visible */
 }
-.kb-bot .ent { background: var(--acc); color: var(--accInk); }
+.kbo-t b:empty { justify-content: flex-start; }
+.kbo-t b:empty::before { content: attr(data-ph); color: var(--pmut); font-weight: 500; }
+.kbo-t b.caret::after { content: ''; display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: -0.15em; background: var(--acc); animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.kbo .circ { width: 48px; height: 48px; flex: none; }
+.kbo .circ .i { width: 24px; height: 24px; }
 
 /* toast */
 .toast {
@@ -358,11 +381,6 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
-@media (max-width: 370px) {
-  .appb { font-size: 12px; }
-  .seg button { font-size: 14px; gap: 4px; }
-  .seg button .i { width: 20px; height: 20px; }
-}
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }

@@ -103,8 +103,13 @@ test('UI websocket: commands reach the TV and state changes are pushed live', as
   await until(() => mock.pointerFrames.includes('type:button\nname:HOME\n\n'));
   assert.equal((await ui.call({ type: 'launch', appId: 'netflix' })).ok, true);
   await until(() => ui.inbox.find((m) => m.type === 'state' && m.state.appId === 'netflix'));
+  await ui.call({ type: 'playPause' }); // unknown state counts as playing: first tap pauses
+  await until(() => ui.inbox.find((m) => m.type === 'state' && m.state.playState === 'paused'));
   await ui.call({ type: 'playPause' });
   await until(() => ui.inbox.find((m) => m.type === 'state' && m.state.playState === 'playing'));
+  mock.pointerFrames.length = 0;
+  await ui.call({ type: 'track', dir: 'next' });
+  await until(() => mock.pointerFrames.includes('type:button\nname:CHANNELUP\n\n'));
   await ui.call({ type: 'volume', action: 'set', value: 30 });
   await until(() => ui.inbox.find((m) => m.type === 'state' && m.state.volume === 30));
   await ui.call({ type: 'text', action: 'insert', text: 'hi' });

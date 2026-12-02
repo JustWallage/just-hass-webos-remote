@@ -9,6 +9,7 @@ export const DEFAULTS = {
   mini_tv: false,
   mini_tv_interval_ms: 1000,
   pointer_scale: 1,
+  track_skip: 'channel',
   screen_width: 1920,
   screen_height: 1080,
   ha_shortcuts: [],

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content">
 <meta name="theme-color" content="#efe6d8">
 <meta name="color-scheme" content="light dark">
 <meta name="mobile-web-app-capable" content="yes">
@@ -90,7 +90,7 @@
 
     <nav class="cluster" aria-label="Main keys">
       <button type="button" class="ct" data-act="key" data-arg="HOME"><span class="circ"><svg class="i"><use href="#i-home"/></svg></span>Home</button>
-      <button type="button" class="ct" data-act="sheet" data-arg="kbd"><span class="circ"><svg class="i"><use href="#i-keyboard"/></svg></span>Keyboard</button>
+      <button type="button" class="ct" data-act="kbd"><span class="circ"><svg class="i"><use href="#i-keyboard"/></svg></span>Keyboard</button>
       <button type="button" class="ct" data-act="mute" id="mute" aria-pressed="false"><span class="circ"><svg class="i"><use href="#i-mute"/></svg></span><span class="lbl">Mute</span></button>
       <button type="button" class="ct" data-act="sheet" data-arg="more"><span class="circ"><svg class="i"><use href="#i-keys"/></svg></span>More</button>
     </nav>
@@ -143,9 +143,9 @@
           <span id="np-art"></span>
           <div class="np-t"><b><i class="ld" id="np-dot" hidden></i><span id="np-title">TV</span></b><span id="np-sub"></span></div>
           <div class="trans">
-            <button type="button" class="circ sk" data-act="media" data-arg="rewind" aria-label="Previous track" id="np-prev" hidden><svg class="i"><use href="#i-prev"/></svg></button>
+            <button type="button" class="circ sk" data-act="track" data-arg="prev" aria-label="Previous track" id="np-prev" hidden><svg class="i"><use href="#i-prev"/></svg></button>
             <button type="button" class="circ pri" data-act="pp" id="np-pp" aria-label="Play or pause"><svg class="i"><use href="#i-play"/></svg></button>
-            <button type="button" class="circ sk" data-act="media" data-arg="fastForward" aria-label="Next track" id="np-next" hidden><svg class="i"><use href="#i-next"/></svg></button>
+            <button type="button" class="circ sk" data-act="track" data-arg="next" aria-label="Next track" id="np-next" hidden><svg class="i"><use href="#i-next"/></svg></button>
           </div>
         </div>
       </div>
@@ -175,20 +175,14 @@
     <div class="sheet-body" id="apps-body"></div>
   </div>
 
-  <div class="sheet" id="sheet-kbd" role="dialog" aria-modal="true" aria-labelledby="kbd-t" hidden>
-    <div class="grab"></div>
-    <div class="sh-h"><span class="sh-t"><b id="kbd-t">Typing on the TV</b><span id="kbd-sub">What you type appears on the TV</span></span><button type="button" class="circ sm" data-act="close" aria-label="Close"><svg class="i"><use href="#i-close"/></svg></button></div>
-    <div class="sheet-body">
-      <div class="kb-field">
-        <input id="kb-in" type="text" placeholder="Tap to type" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="enter" aria-label="Text sent to the TV">
-        <button type="button" class="circ sm" data-act="kb-clear" aria-label="Clear text"><svg class="i"><use href="#i-close"/></svg></button>
-      </div>
-      <div class="kb-bot">
-        <button type="button" data-act="kb-del"><svg class="i"><use href="#i-bksp"/></svg>Delete</button>
-        <button type="button" class="ent" data-act="kb-enter"><svg class="i"><use href="#i-enter"/></svg>Enter</button>
-      </div>
-    </div>
-  </div>
+</div>
+
+<input id="kb-in" class="kb-in" type="text" tabindex="-1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="enter" aria-label="Text sent to the TV">
+<div class="kbo" id="kbo" role="group" aria-label="Typing on the TV" hidden>
+  <svg class="i"><use href="#i-keyboard"/></svg>
+  <div class="kbo-t" data-act="kb-focus"><small id="kbo-sub">Typing on the TV</small><b id="kbo-text" data-ph="Type on your phone"></b></div>
+  <button type="button" class="circ" data-act="kb-del" aria-label="Delete one character"><svg class="i"><use href="#i-bksp"/></svg></button>
+  <button type="button" class="circ" data-act="kb-close" aria-label="Close keyboard"><svg class="i"><use href="#i-close"/></svg></button>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

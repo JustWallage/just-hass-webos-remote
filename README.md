@@ -24,9 +24,10 @@ when Home Assistant's movie mode is on. When the TV is off, the whole screen is 
 | Pairing | SSAP `register` with a one-time prompt on the TV. The client key is kept in `/data/state.json`. Tries `wss://:3001` (self-signed) first, then falls back to `ws://:3000` and remembers which one worked. | tested (mock) |
 | Every Magic Remote key | Pointer input socket (`type:button`): arrows/OK/back/home/exit, volume, channel, 0-9, colour keys, play/pause/stop/rew/ff/record, settings (`MENU`), quick settings (`QMENU`), info, guide, list, recent, `SCREEN_REMOTE` (the "…" key), search, subtitles/audio/teletext, zoom, aspect, power. Full list: `GET /api/buttons`. | tested (mock) |
 | Touchpad | Relative pointer `move` (also drag), `click` and `scroll` | tested (mock) |
-| Keyboard | Subscribes to `com.webos.service.ime/registerRemoteKeyboard`. When the TV focuses a text field, the UI gets `keyboard.open` and raises the phone keyboard. Typing uses `insertText` / `deleteCharacters` / `sendEnterKey`. | tested (mock) |
+| Keyboard | Subscribes to `com.webos.service.ime/registerRemoteKeyboard`. When the TV focuses a text field, the UI gets `keyboard.open` and raises the phone keyboard. A hidden input takes the typing (only the phone keyboard shows) and a small bar at the top shows the text; the layout height is fixed (`interactive-widget=overlays-content` + a height measured without the keyboard), so opening/closing never resizes it. Back while typing only closes the keyboard. Typing uses `insertText` / `deleteCharacters` / `sendEnterKey`. | tested (mock + Chromium); Android keyboard needs a real-phone test |
 | Live status | Pushed over the websocket: connection (connecting/pairing/connected), power (on/screen_off/off), foreground app and its name, volume/mute/sound output, play state, live TV channel and programme | tested (mock) |
-| Play state | `com.webos.media/getForegroundAppInfo` (playing/paused) | **unknown on CX**: reported to 404 on webOS 4.5 and 6, to work on 7+. If it 404s, the UI hides play state and shows a plain play/pause key. |
+| Play state | `com.webos.media/getForegroundAppInfo` (playing/paused). Apps that never report it (Spotify) get the state of our own last play/pause (`playStateAssumed: true`), so play/pause is a real toggle and shows the pause icon while playing. Unknown counts as playing: the first tap pauses. | toggle tested (mock); what the CX reports per app needs a real test |
+| Next / previous track | No SSAP call or key name for track skip exists (`media.controls` has only play/pause/stop/rewind/fastForward, which seek). Option `track_skip: channel` (default) sends `CHANNELUP` / `CHANNELDOWN`, which TV music apps commonly map to next/previous; `track_skip: seek` is the old rewind/fast-forward. | guess, check on the CX |
 | Now-playing title | No SSAP API gives app titles (Netflix, YouTube, …). The UI shows the app name. Live TV shows the programme name. | by design |
 | Apps | `listLaunchPoints` (live updates) with icons proxied from the TV (`/api/icon/<appId>`). Launch via `system.launcher/launch`. | tested (mock) |
 | Inputs | `tv/getExternalInputList` and `tv/switchInput` | tested (mock) |
@@ -66,6 +67,7 @@ when Home Assistant's movie mode is on. When the TV is off, the whole screen is 
 | `favorites` | Netflix, YouTube, Videoland, NPO Start | app ids **or app titles** (Videoland's and NPO Start's ids aren't published) for the launcher row; everything else is under *All apps* |
 | `mini_tv` | false | enable the experimental live screenshot view |
 | `mini_tv_interval_ms` | 1000 | screenshot interval |
+| `track_skip` | channel | next/previous track: `channel` = CHANNELUP/CHANNELDOWN, `seek` = rewind/fast-forward |
 | `pointer_scale` | 1 | tap-to-click calibration for the mini TV (pointer acceleration differs per firmware) |
 | `ha_shortcuts` | [] | list of `{name, entity_id, icon?}`. `scene.*`/`script.*` are turned on, everything else is toggled. |
 | `theme_entity` | `input_boolean.movie_mode` | when this entity is `on`, the app switches to its dark theme (Theme: Auto) |
@@ -87,8 +89,8 @@ keyboard event and the phone keyboard pops up by itself, so you just type.
 
 | App | Route | Status |
 |---|---|---|
-| YouTube (`youtube.leanback.v4`) | Launch with `params.contentTarget = {intent:'SearchContent', intentParam:<query>}`. This is the payload LG voice search sends, as captured by webosbrew/youtube-webos. Without a query it uses `https://www.youtube.com/tv#/?launch=search…`. | experimental: check on the CX |
-| Netflix (`netflix`) | No search deep link exists. Key macro: launch, wait, `LEFT` (menu), `UP`×6, `ENTER`. | experimental |
+| YouTube (`youtube.leanback.v4`) | Launch (or relaunch) with `params.contentTarget = 'https://www.youtube.com/tv#/search'` (`?q=<query>` with a query). The app loads a contentTarget starting with the YouTube origin as its URL (as webosbrew/youtube-webos mirrors); `#/search` is the leanback search page. 0.2's `#/?launch=search&va=search` did nothing on the CX. | experimental: check on the CX |
+| Netflix (`netflix`) | No public search deep link. Key macro: launch + wait when closed; when already open first one `BACK` (leaves the player; 0.2 pressed LEFT/UP/ENTER inside the player, which opened the current title), then `LEFT`×2 (menu), `UP`×8 (top item = Search), `ENTER`. Netflix may use its own on-screen keyboard instead of the webOS one; then the phone keyboard can't type there. | experimental |
 | Disney+ (`com.disney.disneyplus-prod`) | key macro (left menu → search) | experimental |
 | Prime Video (`amazon`) | key macro | experimental |
 | Spotify (`spotify-beehive`) | key macro. Spotify Connect from the phone is usually nicer. | experimental |
@@ -125,7 +127,7 @@ adds a little latency but is fine.
   - `button {name}`
   - `move {dx,dy,drag?}`, `click`, `scroll {dx,dy}`
   - `volume {action: up|down|set|mute, value?}`
-  - `media {action: play|pause|stop|rewind|fastForward}`, `playPause`
+  - `media {action: play|pause|stop|rewind|fastForward}`, `playPause` (toggle), `track {dir: next|prev}`
   - `launch {appId, contentId?, params?}`, `input {inputId}`
   - `text {action: insert|delete|enter, text?, replace?, count?}`
   - `power {action: on|off|screenOff|screenOn}`
