@@ -136,7 +136,7 @@ export class MockTv extends EventEmitter {
       case 'com.webos.service.update/getCurrentSWInformation':
         return { product_name: 'webOSTV 5.0', major_ver: '05', minor_ver: '30.10' };
       case 'com.webos.service.connectionmanager/getinfo':
-        return { wiredInfo: { macAddress: 'a8:23:fe:01:02:03' }, wifiInfo: { macAddress: 'a8:23:fe:01:02:04' } };
+        return this.connInfo || { wiredInfo: { macAddress: 'a8:23:fe:01:02:03' }, wifiInfo: { macAddress: 'a8:23:fe:01:02:04' } };
       case 'com.webos.service.tvpower/power/getPowerState':
         return { state: this.state.power };
       case 'com.webos.applicationManager/getForegroundAppInfo':

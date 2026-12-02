@@ -82,6 +82,8 @@ function markCurrentApp() {
 
 /* ---------- off / pairing / server down ---------- */
 let waking = 0;
+// power on in progress: null | { phase: 'sending' | 'waiting' | 'failed' | 'error', mac, error }
+let wake = null;
 let wasOn = false;
 function renderMode() {
   const m = !gotHello && S.server !== 'down' ? 'connecting' : remote.mode();
@@ -94,15 +96,26 @@ function renderMode() {
     wasOn = true;
     clearTimeout(waking);
     waking = 0;
+    wake = null;
     $('#bigpow').classList.remove('wait');
     return;
   }
   wasOn = false;
   if (kbOpen) closeKeyboard();
   if (m !== 'pairing' && S.sheet) closeSheet();
+  const offTxt = !wake
+    ? ['TV is off', 'Tap to turn it on.']
+    : wake.phase === 'sending'
+      ? ['Turning on…', 'Sending the wake signal.']
+      : wake.phase === 'waiting'
+        ? ['Turning on…', `Wake signal sent to ${wake.mac}. Waiting for the TV to answer…`]
+        : wake.phase === 'failed'
+          ? ["The TV didn't turn on", `Sent the wake signal to ${wake.mac}, but the TV didn't answer. ${WAKE_HINT} Tap to try again.`]
+          : ["Couldn't send the wake signal", `${wake.error}. Tap to try again.`];
+  $('#bigpow').classList.toggle('wait', m === 'off' && !!wake && (wake.phase === 'sending' || wake.phase === 'waiting'));
   const txt = {
     connecting: ['Connecting…', ''],
-    off: ['TV is off', 'Tap to turn it on.'],
+    off: offTxt,
     pairing: ['Accept the connection prompt on the TV', S.state.pairingError || 'Use the Magic Remote to accept it. This is needed only once.'],
     'server-down': ["Can't reach the remote (Home Assistant add-on)", 'Retrying… Check that this phone is on the home Wi‑Fi.'],
   }[m];
@@ -110,6 +123,30 @@ function renderMode() {
   $('#off-p').textContent = txt[1];
   $('#off-ic').hidden = m !== 'server-down';
   $('#bigpow').hidden = m === 'connecting';
+}
+
+/* ---------- power on (Wake-on-LAN) ---------- */
+const WAKE_HINT = 'On the TV: All Settings > Connection > Mobile Connection Management > TV On With Mobile > Turn on via Wi-Fi must be on (also when the TV is on a cable).';
+function powerOn() {
+  clearTimeout(waking);
+  wake = { phase: 'sending' };
+  renderMode();
+  remote
+    .send({ type: 'power', action: 'on' })
+    .then((r) => {
+      if (!wake) return;
+      if (r?.method !== 'wol') return; // screen was only off: it comes back by itself
+      wake = { phase: 'waiting', mac: r.mac };
+      renderMode();
+      waking = setTimeout(() => {
+        wake = { phase: 'failed', mac: r.mac };
+        renderMode();
+      }, 25000);
+    })
+    .catch((err) => {
+      wake = { phase: 'error', error: err.message };
+      renderMode();
+    });
 }
 
 /* ---------- top buttons, now playing ---------- */
@@ -363,9 +400,12 @@ function renderMini() {
   const name = s.appTitle || remote.appTitle(s.appId) || 'This app';
   const drm = !!s.appId && !isHome(s.appId) && (DRM_APPS.test(s.appId) || DRM_APPS.test(s.appTitle || ''));
   let msg = '';
-  if (cap.supported === false) msg = "This TV doesn't allow screenshots";
+  if (gotHello && !S.features.miniTv) msg = "Mini TV isn't available: this add-on version has no screen capture. Update the app in Home Assistant.";
+  else if (cap.supported === false)
+    msg = `The TV refused to send its picture${cap.error ? ` (${cap.error})` : ''}, so Mini TV can't show it. Taps on this area still reach the TV.`;
   else if (drm) msg = `${name} blocks screenshots (DRM), so the picture stays black here. Taps on this area still reach the TV.`;
   else if (pictureBlack && cap.url) msg = 'The picture is black: this app probably blocks screenshots (DRM). Taps on this area still reach the TV.';
+  else if (!cap.url) msg = 'Getting the picture from the TV…';
   miniMsg.textContent = msg;
   miniMsg.hidden = !msg;
   if (msg) miniImg.hidden = true;
@@ -375,11 +415,10 @@ function renderMini() {
 /* ---------- tabs ---------- */
 let tab = ls.get('tab', 'buttons');
 function setTab(next, { force = false } = {}) {
+  // Mini TV is always a tab (0.3.0 hid it while the old mini_tv option was off, its default);
+  // when the picture can't come, the tab itself says why.
   const miniOk = !!S.features.miniTv;
-  const miniBtn = $('#tabs [data-arg="mini"]');
-  miniBtn.hidden = !miniOk;
-  $('#tabs').style.setProperty('--n', miniOk ? 3 : 2);
-  if (next === 'mini' && !miniOk) next = 'buttons';
+  $('#tabs').style.setProperty('--n', 3);
   if (!['buttons', 'touch', 'mini'].includes(next)) next = 'buttons';
   const prev = tab;
   tab = next;
@@ -547,6 +586,19 @@ function renderMore() {
         .join('')}</div>`,
     );
   }
+  {
+    const s = S.state;
+    const src = { option: 'set in the app options', wired: 'detected, cable', wifi: 'detected, Wi‑Fi', saved: 'detected earlier' }[s.macSource] || '';
+    const rows = [
+      ['Model', s.tv?.model ? `${s.tv.model}${s.tv.sw ? ` · webOS ${s.tv.sw}` : ''}` : null],
+      ['Address', s.ip],
+      ['MAC (power on)', s.mac ? `${s.mac}${src ? ` · ${src}` : ''}` : 'unknown: set tv_mac in the app options'],
+    ].filter(([, v]) => v);
+    h += sec(
+      'This TV',
+      `<dl class="info">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl><p class="note">Power on uses Wake-on-LAN. ${WAKE_HINT}</p>`,
+    );
+  }
   const pref = ls.get('theme', 'auto');
   const movie = !!S.features.movieModeTheme;
   const autoLabel = movie ? 'Auto (movie mode)' : 'Auto';
@@ -586,6 +638,9 @@ function drawKb() {
   const v = kbIn.value;
   kboText.textContent = kbIn.type === 'password' ? '•'.repeat(v.length) : v;
   kboText.classList.toggle('caret', kbOpen && document.activeElement === kbIn);
+  const over = kboText.scrollWidth > kboText.clientWidth + 1;
+  kboText.classList.toggle('ovf', over);
+  kboText.scrollLeft = over ? kboText.scrollWidth : 0;
 }
 const kb = attachKeyboard(kbIn, remote, { onEnter: () => closeKeyboard(), onChange: drawKb });
 function configureKeyboardInput() {
@@ -744,14 +799,9 @@ document.addEventListener('click', (e) => {
     case 'power-off':
       remote.power('off');
       break;
-    case 'power-on': {
-      remote.power('on');
-      const b = $('#bigpow');
-      b.classList.add('wait');
-      clearTimeout(waking);
-      waking = setTimeout(() => b.classList.remove('wait'), 20000);
+    case 'power-on':
+      powerOn();
       break;
-    }
     case 'mute':
       remote.volume('mute');
       break;
@@ -776,9 +826,6 @@ document.addEventListener('click', (e) => {
     case 'app':
       remote.launch(arg);
       if (S.sheet === 'apps') closeSheet();
-      break;
-    case 'search':
-      remote.search(S.state.appId || undefined);
       break;
     case 'pp':
       remote.playPause();

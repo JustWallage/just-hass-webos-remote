@@ -6,7 +6,6 @@ export const DEFAULTS = {
   port: 8765,
   wol_broadcast: '255.255.255.255',
   favorites: ['netflix', 'youtube.leanback.v4', 'Videoland', 'NPO Start'],
-  mini_tv: false,
   mini_tv_interval_ms: 1000,
   pointer_scale: 1,
   track_skip: 'channel',

@@ -34,7 +34,11 @@ const tv = new TvClient({
   wssPort: Number(process.env.TV_WSS_PORT) || 3001,
   log,
 });
-const capture = config.mini_tv ? new Capture(tv, { intervalMs: config.mini_tv_interval_ms, log }) : null;
+if (config.tv_mac && !tv.configMac) log.warn(`tv_mac "${config.tv_mac}" is not a valid MAC address (want aa:bb:cc:dd:ee:ff); ignoring it`);
+if (tv.state.mac) log.info(`TV MAC for Wake-on-LAN: ${tv.state.mac} (${tv.state.macSource === 'option' ? 'from the tv_mac option' : 'detected earlier'})`);
+else log.info('TV MAC not known yet: it is read from the TV once it is on and connected (or set tv_mac in the options)');
+// Mini TV: capture runs only while a phone has the Mini TV tab open, so it's always available.
+const capture = new Capture(tv, { intervalMs: config.mini_tv_interval_ms, log });
 const ha = new HomeAssistant({
   shortcuts: config.ha_shortcuts,
   supervisorToken: config.supervisor_token,

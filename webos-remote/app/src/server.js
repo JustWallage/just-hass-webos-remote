@@ -61,7 +61,7 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
   pollTheme();
 
   const features = () => ({
-    miniTv: !!config.mini_tv,
+    miniTv: !!capture,
     ha: !!ha?.enabled,
     movieModeTheme: !!(ha?.available && themeEntity),
     search: searchInfo(),
@@ -131,14 +131,13 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
       case 'search':
         return runSearch(tv, { appId: c.appId, query: c.query });
       case 'tap':
-        if (!config.mini_tv) throw new Error('mini TV is off in the add-on options');
         return tv.tapAt(Number(c.x), Number(c.y), {
           width: config.screen_width,
           height: config.screen_height,
           scale: config.pointer_scale,
         });
       case 'capture':
-        if (!config.mini_tv || !capture) throw new Error('mini TV is off in the add-on options');
+        if (!capture) throw new Error('mini TV is not available');
         if (!client) throw new Error('capture needs the websocket');
         client.watchingCapture = !!c.on;
         if (c.on) {

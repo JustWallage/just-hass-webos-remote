@@ -235,7 +235,7 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
 
 /* now playing */
 .npc {
-  display: flex; align-items: center; gap: calc(10px * var(--s)); min-height: calc(64px * var(--s)); padding: 4px 4px 4px 10px;
+  display: flex; align-items: center; gap: calc(10px * var(--s)); min-height: calc(64px * var(--s)); padding: 4px 4px 4px var(--gut); /* text sits on the same 16px edge as everything else */
   border-radius: calc(32px * var(--s)); background: var(--tile); box-shadow: 0 0 0 1px var(--line2); flex: 1; min-width: 0;
 }
 .np-t { display: grid; line-height: 1.2; flex: 1; min-width: 0; }
@@ -342,6 +342,10 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
 .theme button { min-height: 52px; border-radius: 26px; background: none; font-weight: 600; font-size: 15px; color: var(--pmut); line-height: 1.15; padding: 0 6px; }
 .theme button[aria-pressed='true'] { background: var(--acc); color: var(--accInk); }
 .sec .note { margin: 0 4px; font-size: 13px; color: var(--pmut); }
+.info { margin: 0 4px 8px; display: grid; gap: 6px; font-size: 14px; }
+.info div { display: flex; gap: 12px; justify-content: space-between; }
+.info dt { color: var(--pmut); flex: none; }
+.info dd { margin: 0; font-weight: 600; text-align: right; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
 /* keyboard: a hidden input raises the phone keyboard; the text shows on the TV and in this
    small bar at the top. The bar overlays the remote, so nothing below moves. */
@@ -362,10 +366,11 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
 .kbo-t { flex: 1; min-width: 0; display: grid; line-height: 1.2; cursor: text; }
 .kbo-t small { font-size: 12px; font-weight: 600; color: var(--pmut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kbo-t b {
-  font-size: 19px; font-weight: 600; white-space: pre; overflow: hidden; min-height: 1.2em;
-  display: flex; justify-content: flex-end; /* long text: the end (where you type) stays visible */
+  /* typed text starts where the placeholder starts (left); when it no longer fits, drawKb() scrolls
+     it so the end (where you type) stays visible and the cut-off start fades out */
+  display: block; text-align: left; font-size: 19px; font-weight: 600; white-space: pre; overflow: hidden; min-height: 1.2em;
 }
-.kbo-t b:empty { justify-content: flex-start; }
+.kbo-t b.ovf { -webkit-mask-image: linear-gradient(90deg, transparent, #000 24px); mask-image: linear-gradient(90deg, transparent, #000 24px); }
 .kbo-t b:empty::before { content: attr(data-ph); color: var(--pmut); font-weight: 500; }
 .kbo-t b.caret::after { content: ''; display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: -0.15em; background: var(--acc); animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }

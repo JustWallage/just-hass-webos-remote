@@ -13,7 +13,7 @@ on any webOS TV from 2018 onwards.
 One screen, made for the thumb. At the top are Power, then Home / Keyboard / Mute / More, your
 favourite apps (with *All apps* first), and the Buttons / Touchpad / Mini TV tabs. Below those is the big
 D-pad (or the touchpad, or the mini TV). Under that are Back plus the volume slider, and at the very
-bottom are Search plus the now-playing card with play/pause. *More* has every other Magic Remote key,
+bottom is the now-playing card with play/pause (full width). *More* has every other Magic Remote key,
 the inputs, screen off, the Home Assistant shortcuts and the theme. The theme turns dark automatically
 when Home Assistant's movie mode is on. When the TV is off, the whole screen is one power button.
 
@@ -31,10 +31,10 @@ when Home Assistant's movie mode is on. When the TV is off, the whole screen is 
 | Now-playing title | No SSAP API gives app titles (Netflix, YouTube, …). The UI shows the app name. Live TV shows the programme name. | by design |
 | Apps | `listLaunchPoints` (live updates) with icons proxied from the TV (`/api/icon/<appId>`). Launch via `system.launcher/launch`. | tested (mock) |
 | Inputs | `tv/getExternalInputList` and `tv/switchInput` | tested (mock) |
-| Power on | Wake-on-LAN to the MAC the TV reports (or `tv_mac`), sent to broadcast plus the TV's IP, 3 rounds. Turns the screen back on if it was only screen-off. | tested (UDP) |
+| Power on | Wake-on-LAN to the MAC of the interface the TV is connected on (or `tv_mac`), plus its other MAC, sent to `wol_broadcast`, every LAN subnet broadcast of the host and the TV's IP, ports 9 and 7, 5 rounds over ~1.5 s. The phone shows *Turning on…* and says so if the TV doesn't answer within 25 s; the add-on reconnects fast for a minute. Turns the screen back on if it was only screen-off. | tested (UDP + mock); needs the TV setting below |
 | Power off | `system/turnOff`. Screen-off/on is also available. | tested (mock) |
 | Search per app | See [below](#search-per-app) | experimental |
-| Mini live TV | `ssap://tv/executeOneShot` returns a 960×540 JPEG. The add-on polls it about once a second while someone is watching. Tapping the image maps to the pointer: park it in the top-left corner, walk to the spot in small steps, then click. | experimental, off by default |
+| Mini live TV | `ssap://tv/executeOneShot` returns a 960×540 JPEG. The add-on polls it about once a second while someone is watching. Tapping the image maps to the pointer: park it in the top-left corner, walk to the spot in small steps, then click. | experimental; always a tab (runs only while the tab is open) |
 | HA shortcuts | Scenes/scripts/toggles listed in the options, e.g. `input_boolean.movie_mode`. Goes through the Supervisor API, so no token is needed. | tested (fake HA) |
 
 ## Install (HA OS)
@@ -54,18 +54,21 @@ when Home Assistant's movie mode is on. When the TV is off, the whole screen is 
 - *Settings → All settings → General → Devices → TV Management / Mobile TV On → **Turn on via Wi-Fi***
   (on the CX: *Connection → Mobile Connection Management → TV On With Mobile*). This is needed **even over ethernet**.
 - *Quick Start+* on. Reports conflict on whether it's needed over ethernet. Turn it on if WoL doesn't wake the TV.
-- The MAC address is read from the TV on first connect and stored. `tv_mac` overrides it.
+- The MAC address is read from the TV on first connect (the wired or Wi-Fi one, whichever the TV
+  uses) and stored. The add-on log prints it (`TV MAC for Wake-on-LAN: ...`), and the phone shows it
+  under *More → This TV*. `tv_mac` overrides it: find it on the TV under *Settings → All settings →
+  General → About This TV* (or *Network → Wired/Wi-Fi connection → Advanced*), or in your router.
+- Each power-on is logged at info level: the MACs, every address it sent to and any send errors.
 
 ## Options
 
 | Option | Default | |
 |---|---|---|
 | `tv_host` | empty → SSDP discovery | TV IP/hostname |
-| `tv_mac` | read from TV | wired or Wi-Fi MAC for WoL |
+| `tv_mac` | read from TV | MAC for Wake-on-LAN (`aa:bb:cc:dd:ee:ff`); only needed when the TV was never on while the add-on ran, or detection picks the wrong one |
 | `port` | 8765 | port the phone app is served on (host network) |
-| `wol_broadcast` | 255.255.255.255 | e.g. `192.168.1.255` for a directed broadcast |
+| `wol_broadcast` | 255.255.255.255 | extra broadcast address; the subnet broadcasts of the host's interfaces are always added |
 | `favorites` | Netflix, YouTube, Videoland, NPO Start | app ids **or app titles** (Videoland's and NPO Start's ids aren't published) for the launcher row; everything else is under *All apps* |
-| `mini_tv` | false | enable the experimental live screenshot view |
 | `mini_tv_interval_ms` | 1000 | screenshot interval |
 | `track_skip` | channel | next/previous track: `channel` = CHANNELUP/CHANNELDOWN, `seek` = rewind/fast-forward |
 | `pointer_scale` | 1 | tap-to-click calibration for the mini TV (pointer acceleration differs per firmware) |
@@ -84,7 +87,12 @@ ha_shortcuts:
 
 ## Search per app
 
-The search button runs a per-app route. When the app's search field gets focus, the TV fires the
+**Not in the phone app since 0.4.0**: the Search button did nothing on the CX in YouTube and Netflix
+over two rounds, so it was removed and the now-playing card takes its place. Use the app's own
+search with the D-pad; the phone keyboard still pops up by itself when a text field gets focus. The
+`search` command below stays in the API for experiments.
+
+The `search` command runs a per-app route. When the app's search field gets focus, the TV fires the
 keyboard event and the phone keyboard pops up by itself, so you just type.
 
 | App | Route | Status |

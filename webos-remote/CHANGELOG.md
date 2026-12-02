@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0
+
+Second round from the real-TV test:
+
+- Now-playing card: its content starts on the same 16px edge as the rest of the remote.
+- Keyboard bar: typed text starts where the placeholder was (left). Long text scrolls so the end
+  stays visible, with the cut-off start faded.
+- Mini TV is a tab again. 0.3.0 hid it while the `mini_tv` option was off, which was the default.
+  The option is gone: capture only runs while the tab is open. The tab says when the picture is
+  loading, black (DRM) or refused by the TV.
+- Search button removed: it did nothing in YouTube and Netflix on the CX, and no cause could be
+  confirmed without the TV. The now-playing card takes the whole row. The phone keyboard still
+  opens by itself when a TV text field gets focus.
+- Power on: uses the MAC of the interface the TV is connected on (0.3.0 always took the wired
+  one) and wakes the other MAC too. Sends to the configured broadcast, every subnet broadcast of the
+  host and the TV's IP, on ports 9 and 7, 5 rounds. The add-on log shows the MAC and each wake.
+  The phone shows *Turning on…*, then a hint about the TV setting if the TV doesn't answer.
+  *More → This TV* shows model, address and the MAC in use.
+
 ## 0.3.0
 
 Fixes from the first test on the real TV:
