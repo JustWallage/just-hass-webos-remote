@@ -40,9 +40,30 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
       const hit = tv.apps.find((a) => a.id === f) || tv.apps.find((a) => (a.title || '').toLowerCase() === key);
       return hit ? hit.id : f;
     });
+  // Theme follows Home Assistant's movie mode (dark when on); polled because it's one entity.
+  let movieMode = null;
+  const themeEntity = config.theme_entity;
+  async function pollTheme() {
+    if (!ha?.available || !themeEntity) return;
+    try {
+      const st = await ha.state(themeEntity);
+      const next = st === 'on';
+      if (next !== movieMode) {
+        movieMode = next;
+        broadcast({ type: 'ambient', movieMode });
+      }
+    } catch (err) {
+      log.debug(`theme entity: ${err.message}`);
+    }
+  }
+  const themeTimer = ha?.available && themeEntity ? setInterval(pollTheme, config.theme_poll_ms || 5000) : null;
+  themeTimer?.unref();
+  pollTheme();
+
   const features = () => ({
     miniTv: !!config.mini_tv,
     ha: !!ha?.enabled,
+    movieModeTheme: !!(ha?.available && themeEntity),
     search: searchInfo(),
   });
 
@@ -145,6 +166,7 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
       inputs: tv.inputs,
       buttons: BUTTON_GROUPS,
       features: features(),
+      ambient: { movieMode },
     });
     if (ha?.enabled) {
       try {
@@ -253,9 +275,12 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
     if (pathname !== '/ws') return socket.destroy();
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
   });
-  server.on('close', () => clearInterval(heartbeat));
+  server.on('close', () => {
+    clearInterval(heartbeat);
+    if (themeTimer) clearInterval(themeTimer);
+  });
 
-  return { server, wss, handle, broadcast, clients };
+  return { server, wss, handle, broadcast, clients, pollTheme };
 }
 
 function serveStatic(dir, pathname, res) {

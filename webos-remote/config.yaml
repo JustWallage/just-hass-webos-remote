@@ -22,14 +22,13 @@ options:
   favorites:
     - netflix
     - youtube.leanback.v4
-    - com.disney.disneyplus-prod
-    - amazon
-    - spotify-beehive
+    - Videoland
     - NPO Start
   mini_tv: false
   mini_tv_interval_ms: 1000
   pointer_scale: 1
   ha_shortcuts: []
+  theme_entity: input_boolean.movie_mode
   log_level: info
 schema:
   tv_host: str?
@@ -47,6 +46,7 @@ schema:
     - name: str
       entity_id: match(^[a-z_]+\.[a-z0-9_]+$)
       icon: str?
+  theme_entity: str?
   ha_url: url?
   ha_token: password?
   log_level: list(debug|info|warning|error)

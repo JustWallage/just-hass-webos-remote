@@ -20,6 +20,17 @@ export class HomeAssistant {
     this.log = log;
   }
 
+  /** True when an HA API is reachable at all (Supervisor or url+token), shortcuts or not. */
+  get available() {
+    return !!this.base;
+  }
+
+  async state(entityId) {
+    if (!this.base) return null;
+    const res = await this.call(`/states/${encodeURIComponent(entityId)}`);
+    return res?.state ?? null;
+  }
+
   get enabled() {
     return !!this.base && this.shortcuts.length > 0;
   }

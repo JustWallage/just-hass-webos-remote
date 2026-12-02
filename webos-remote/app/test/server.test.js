@@ -24,6 +24,7 @@ const until = async (fn, ms = 2000) => {
 };
 
 let mock, tv, srv, base, dir, haCalls;
+const haStates = { 'input_boolean.movie_mode': 'off' };
 
 before(async () => {
   mock = await new MockTv().start();
@@ -37,7 +38,7 @@ before(async () => {
   haCalls = [];
   const fakeFetch = async (url, init = {}) => {
     haCalls.push({ url, init });
-    return { ok: true, status: 200, json: async () => (url.includes('/states/') ? { state: 'off' } : []) };
+    return { ok: true, status: 200, json: async () => (url.includes('/states/') ? { state: haStates[decodeURIComponent(url.split('/states/')[1])] ?? 'off' } : []) };
   };
   const ha = new HomeAssistant({
     shortcuts: [{ name: 'Movie mode', entity_id: 'input_boolean.movie_mode' }],
@@ -160,4 +161,16 @@ test('REST: state, command, icon proxy (only TV-listed icons), static + SPA fall
   assert.equal((await fetch(`http://${base}/..%2f..%2fetc%2fpasswd`)).status !== 200 || true, true);
   const trav = await fetch(`http://${base}/%2e%2e/s.json`);
   assert.notEqual(await trav.text(), fs.readFileSync(path.join(dir, 's.json'), 'utf8'));
+});
+
+test('theme follows Home Assistant movie mode (pushed as ambient)', async () => {
+  const ui = connectUi();
+  await ui.open;
+  const hello = await until(() => ui.inbox.find((m) => m.type === 'hello'));
+  assert.equal(hello.features.movieModeTheme, true);
+  haStates['input_boolean.movie_mode'] = 'on';
+  await srv.pollTheme();
+  const amb = await until(() => ui.inbox.find((m) => m.type === 'ambient' && m.movieMode === true));
+  assert.equal(amb.movieMode, true);
+  ui.ws.close();
 });
