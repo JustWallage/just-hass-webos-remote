@@ -209,12 +209,15 @@ export function attachTouchpad(el, remote, { speed = 1.6, accel = 0.06 } = {}) {
 /**
  * Volume slider: dragging changes volume RELATIVE to where the drag starts (a stray tap never
  * jumps it), sends at most ~12 updates/s, and shows the local value immediately.
- * `axis` 'x' or 'y'. `render(value)` updates the slider's look.
+ * `axis` 'x' or 'y'. `render(value)` updates the slider's look. A drag only starts after
+ * `slop` px; a press that never moves that far is a tap: `onTap(fraction)` gets where along the
+ * slider it landed (0 = start/left/bottom, 1 = end), e.g. to step the volume from the end icons.
  */
-export function attachVolume(el, remote, { axis = 'x', max = 100, range = 50, render } = {}) {
+export function attachVolume(el, remote, { axis = 'x', max = 100, range = 50, slop = 6, render, onTap } = {}) {
   let startPos = 0;
   let startVal = 0;
   let local = null;
+  let down = false;
   let timer = 0;
   let pending = null;
   const flush = () => {
@@ -224,16 +227,23 @@ export function attachVolume(el, remote, { axis = 'x', max = 100, range = 50, re
   };
   el.style.touchAction = 'none';
   el.addEventListener('pointerdown', (e) => {
-    el.setPointerCapture(e.pointerId);
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic events */
+    }
+    down = true;
     startPos = axis === 'x' ? e.clientX : e.clientY;
     startVal = remote.store.state.volume ?? 0;
-    local = startVal;
+    local = null;
   });
   el.addEventListener('pointermove', (e) => {
-    if (local === null) return;
+    if (!down) return;
+    const px = axis === 'x' ? e.clientX - startPos : startPos - e.clientY;
+    if (local === null && Math.abs(px) < slop) return;
+    if (local === null) local = startVal;
     const size = axis === 'x' ? el.clientWidth : el.clientHeight;
-    const delta = (axis === 'x' ? e.clientX - startPos : startPos - e.clientY) / size;
-    const v = Math.max(0, Math.min(max, Math.round(startVal + delta * range)));
+    const v = Math.max(0, Math.min(max, Math.round(startVal + (px / size) * range)));
     if (v !== local) {
       local = v;
       buzz(3);
@@ -242,10 +252,17 @@ export function attachVolume(el, remote, { axis = 'x', max = 100, range = 50, re
       if (!timer) timer = setTimeout(flush, 80);
     }
   });
-  const end = () => {
+  const end = (e) => {
+    if (!down) return;
+    down = false;
+    const wasDrag = local !== null;
     local = null;
     clearTimeout(timer);
     flush();
+    if (!wasDrag && e.type === 'pointerup' && onTap) {
+      const r = el.getBoundingClientRect();
+      onTap(axis === 'x' ? (e.clientX - r.left) / r.width : (r.bottom - e.clientY) / r.height);
+    }
   };
   el.addEventListener('pointerup', end);
   el.addEventListener('pointercancel', end);
@@ -255,10 +272,11 @@ export function attachVolume(el, remote, { axis = 'x', max = 100, range = 50, re
 /**
  * Keyboard bridge: a hidden-ish <input> whose edits are diffed into insertText/deleteCharacters.
  * Call `open()` when the TV raises its keyboard (must happen in/near a user gesture on iOS).
+ * `onEnter` runs after Enter was sent (keyboard Enter key or `enter()`).
  */
-export function attachKeyboard(input, remote) {
+export function attachKeyboard(input, remote, { onEnter } = {}) {
   let last = '';
-  input.addEventListener('input', () => {
+  const sync = () => {
     const v = input.value;
     let common = 0;
     while (common < last.length && common < v.length && last[common] === v[common]) common++;
@@ -267,12 +285,17 @@ export function attachKeyboard(input, remote) {
     if (removed) remote.text('delete', { count: removed });
     if (added) remote.text('insert', { text: added });
     last = v;
-  });
+  };
+  const enter = () => {
+    remote.text('enter');
+    input.value = last = '';
+    onEnter?.();
+  };
+  input.addEventListener('input', sync);
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      remote.text('enter');
-      input.value = last = '';
+      enter();
     } else if (e.key === 'Backspace' && !input.value) {
       remote.text('delete', { count: 1 });
     }
@@ -284,6 +307,19 @@ export function attachKeyboard(input, remote) {
     },
     close() {
       input.blur();
+    },
+    enter,
+    /** One character back: from the local text when there is any, else straight to the TV. */
+    backspace() {
+      if (input.value) {
+        input.value = input.value.slice(0, -1);
+        sync();
+      } else remote.text('delete', { count: 1 });
+    },
+    /** Empty the field here and on the TV (what this phone typed). */
+    clear() {
+      input.value = '';
+      sync();
     },
   };
 }

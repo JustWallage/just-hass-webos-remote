@@ -1,0 +1,314 @@
+// UI smoke test (not part of `npm test`): runs the mock TV + the add-on server in-process and drives
+// the phone UI with Playwright/Chromium at 390x844 and 360x740.
+//   node test/ui-smoke.cjs [screenshot-dir]
+// Needs `playwright` resolvable (global install is fine) and its Chromium.
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const SHOTS = process.argv[2] || null;
+const here = __dirname;
+const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, what, ms = 4000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out: ${what}`);
+    await sleep(25);
+  }
+}
+let failures = 0;
+const ok = (cond, msg) => {
+  console.log(`${cond ? 'ok  ' : 'FAIL'} ${msg}`);
+  if (!cond) failures++;
+};
+
+(async () => {
+  const { MockTv } = await import(path.join(here, 'mock-tv.js'));
+  const { TvClient } = await import(path.join(here, '..', 'src', 'tv.js'));
+  const { Store } = await import(path.join(here, '..', 'src', 'store.js'));
+  const { Capture } = await import(path.join(here, '..', 'src', 'capture.js'));
+  const { HomeAssistant } = await import(path.join(here, '..', 'src', 'ha.js'));
+  const { createServer } = await import(path.join(here, '..', 'src', 'server.js'));
+  const { DEFAULTS } = await import(path.join(here, '..', 'src', 'config.js'));
+
+  const mock = await new MockTv().start();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webos-ui-'));
+  const tv = new TvClient({ host: '127.0.0.1', wsPort: mock.port, wssPort: 1, store: new Store(path.join(dir, 's.json')), reconnectMs: 100, log: quiet });
+  tv.start();
+  await until(() => tv.state.connection === 'connected' && tv.apps.length, 'TV connected');
+  const haStates = { 'input_boolean.movie_mode': 'off', 'scene.cinema': 'scening' };
+  const fakeFetch = async (url) => ({
+    ok: true,
+    status: 200,
+    json: async () => (url.includes('/states/') ? { state: haStates[decodeURIComponent(url.split('/states/')[1])] ?? 'off' } : []),
+  });
+  const ha = new HomeAssistant({ shortcuts: [{ name: 'Cinema lights', entity_id: 'scene.cinema' }], supervisorToken: 'x', fetchImpl: fakeFetch, log: quiet });
+  const config = { ...DEFAULTS, mini_tv: true, theme_poll_ms: 200 };
+  const capture = new Capture(tv, { intervalMs: 300, log: quiet });
+  const srv = createServer({ tv, config, capture, ha, log: quiet });
+  await new Promise((r) => srv.server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${srv.server.address().port}/`;
+  const frames = (name) => mock.pointerFrames.filter((f) => f.includes(`name:${name}\n`)).length;
+  const reqs = (uri) => mock.requests.filter((r) => r.uri === uri).length;
+
+  const browser = await chromium.launch();
+  try {
+    for (const [w, h] of [
+      [390, 844],
+      [360, 740],
+    ]) {
+      console.log(`\n--- ${w}x${h} ---`);
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, serviceWorkers: 'block' });
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(m.text()));
+      const shot = async (name) => {
+        if (!SHOTS) return;
+        await page.waitForSelector('#toast:not(.show)', { state: 'attached', timeout: 5000 });
+        await sleep(450); // let transitions settle
+        await page.screenshot({ path: path.join(SHOTS, `${name}-${w}.png`) });
+      };
+
+      await page.goto(url);
+      await page.waitForSelector('#main:not([hidden])');
+      await page.waitForSelector('.appb[data-act="app"]');
+
+      // layout: no page scroll, every row on the same 16px edges
+      const lay = await page.evaluate(() => {
+        const r = (s) => document.querySelector(s).getBoundingClientRect();
+        const all = (s) => [...document.querySelectorAll(s)].map((e) => e.getBoundingClientRect());
+        const apps = all('#apps .art');
+        const circ = all('.cluster .circ');
+        const m = document.querySelector('#main');
+        return {
+          docScroll: document.scrollingElement.scrollHeight - innerHeight,
+          mainScroll: m.scrollHeight - m.clientHeight,
+          hScroll: document.scrollingElement.scrollWidth - innerWidth,
+          left: { plant: r('.hd .plant').left, cluster: circ[0].left, apps: apps[0].left, seg: r('#tabs').left, back: r('.c1 .wide').left, search: r('[data-act="search"]').left },
+          right: { pow: r('.pow').right, cluster: circ[circ.length - 1].right, apps: apps[apps.length - 1].right, seg: r('#tabs').right, vol: r('#vol').right, np: r('#np').right },
+          dpad: r('#dpad').width,
+          appsOverflow: document.querySelector('#apps').scrollWidth - document.querySelector('#apps').clientWidth,
+        };
+      });
+      ok(lay.docScroll <= 0 && lay.mainScroll <= 0 && lay.hScroll <= 0, `no page scroll (doc ${lay.docScroll}, main ${lay.mainScroll}, h ${lay.hScroll})`);
+      ok(Object.values(lay.left).every((x) => Math.abs(x - 16) < 1), `left edges at 16: ${JSON.stringify(lay.left)}`);
+      ok(Object.values(lay.right).every((x) => Math.abs(x - (w - 16)) < 1), `right edges at ${w - 16}: ${JSON.stringify(lay.right)}`);
+      ok(lay.appsOverflow <= 0, `app row fits (${lay.appsOverflow})`);
+      ok(lay.dpad > 200 && lay.dpad <= 318, `D-pad ${Math.round(lay.dpad)}px`);
+      await shot('main');
+
+      // D-pad tap, hold repeat, swipe
+      let before = frames('UP');
+      await page.click('#dpad .up');
+      await until(() => frames('UP') === before + 1, 'UP tap');
+      ok(true, 'UP tap sends one UP');
+      const up = await page.locator('#dpad .up').boundingBox();
+      before = frames('UP');
+      await page.mouse.move(up.x + up.width / 2, up.y + up.height / 2);
+      await page.mouse.down();
+      await sleep(900);
+      await page.mouse.up();
+      await sleep(150);
+      const n = frames('UP') - before;
+      ok(n >= 4 && n <= 8, `hold UP 900ms repeats (${n} presses)`);
+      const dp = await page.locator('#dpad').boundingBox();
+      const b4 = { r: frames('RIGHT'), e: frames('ENTER'), l: frames('LEFT') };
+      await page.mouse.move(dp.x + dp.width * 0.12, dp.y + dp.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(dp.x + dp.width * 0.5, dp.y + dp.height / 2, { steps: 5 });
+      await page.mouse.move(dp.x + dp.width * 0.85, dp.y + dp.height / 2, { steps: 5 });
+      await page.mouse.up();
+      await sleep(200);
+      ok(frames('RIGHT') === b4.r + 1 && frames('ENTER') === b4.e && frames('LEFT') === b4.l, 'swipe right = one RIGHT, no click');
+
+      // tabs
+      await page.click('#tabs [data-arg="touch"]');
+      ok(await page.isVisible('#pad'), 'touchpad tab');
+      const pad = await page.locator('#pad').boundingBox();
+      const moves = mock.pointerFrames.length;
+      await page.mouse.move(pad.x + 60, pad.y + 100);
+      await page.mouse.down();
+      await page.mouse.move(pad.x + 160, pad.y + 150, { steps: 6 });
+      await page.mouse.up();
+      await until(() => mock.pointerFrames.slice(moves).some((f) => f.startsWith('type:move')), 'touchpad move');
+      ok(true, 'touchpad drag moves the pointer');
+      if (w === 360) await shot('touchpad');
+      const shotBefore = reqs('tv/executeOneShot');
+      await page.click('#tabs [data-arg="mini"]');
+      ok(await page.isVisible('#mini'), 'mini TV tab');
+      await until(() => reqs('tv/executeOneShot') > shotBefore, 'capture started');
+      await page.waitForSelector('#mini-msg:not([hidden])');
+      ok(/black/.test(await page.textContent('#mini-msg')), `black picture explained: "${await page.textContent('#mini-msg')}"`);
+      await page.click('#tabs [data-arg="buttons"]');
+      await sleep(400);
+      const after = reqs('tv/executeOneShot');
+      await sleep(800);
+      ok(reqs('tv/executeOneShot') === after, 'leaving mini TV stops capture');
+      ok(await page.isVisible('[data-act="key"][data-arg="BACK"]'), 'Back visible');
+
+      // Netflix flow
+      await page.click('.appb[data-arg="netflix"]');
+      await until(() => mock.state.appId === 'netflix', 'netflix launched');
+      await page.waitForSelector('.appb.cur[data-arg="netflix"]');
+      ok((await page.textContent('#np-title')) === 'Netflix', 'now playing shows Netflix');
+      await page.click('[data-act="search"]');
+      await until(() => frames('LEFT') > b4.l, 'search macro pressed keys');
+      mock.keyboard(true);
+      await page.waitForSelector('#sheet-kbd:not([hidden])');
+      ok(true, 'keyboard sheet opened by itself');
+      ok(await page.evaluate(() => document.activeElement.id === 'kb-in'), 'input focused');
+      if (w === 390) await shot('keyboard');
+      mock.state.text = '';
+      await page.keyboard.type('dune');
+      await until(() => mock.state.text === 'dune', 'typed dune');
+      ok(true, 'typing reaches the TV');
+      const enters = reqs('com.webos.service.ime/sendEnterKey');
+      await page.click('[data-act="kb-enter"]');
+      await until(() => reqs('com.webos.service.ime/sendEnterKey') === enters + 1, 'enter');
+      ok(await page.isHidden('#layer'), 'Enter sent and sheet closed');
+      const okb = frames('ENTER');
+      await page.click('#dpad .ok');
+      await until(() => frames('ENTER') === okb + 1, 'OK');
+      ok(true, 'OK sends ENTER');
+      await page.click('#np-pp');
+      await until(() => mock.state.playState === 'playing', 'play');
+      await page.waitForFunction(() => document.querySelector('#np-sub').textContent === 'Playing');
+      ok((await page.getAttribute('#np-pp', 'aria-label')) === 'Pause' && (await page.innerHTML('#np-pp')).includes('#i-pause'), 'shows Playing with the pause icon');
+      ok(await page.isVisible('#np-dot'), 'pulsing dot');
+      mock.keyboard(false);
+      await sleep(200);
+      mock.keyboard(true);
+      await page.waitForSelector('#sheet-kbd:not([hidden])');
+      mock.keyboard(false);
+      await page.waitForSelector('#layer', { state: 'hidden' });
+      ok(true, 'keyboard sheet closes when the TV field closes');
+      await page.click('#tabs [data-arg="mini"]');
+      await page.waitForFunction(() => /Netflix blocks screenshots/.test(document.querySelector('#mini-msg').textContent));
+      ok(true, 'DRM explanation for Netflix in mini TV');
+      await page.click('#tabs [data-arg="buttons"]');
+
+      // music: skip buttons
+      mock.setApp('spotify-beehive');
+      await page.waitForSelector('#np-next:not([hidden])');
+      ok(await page.isVisible('#np-prev'), 'skip buttons for Spotify');
+      await page.click('#np-next');
+      await until(() => reqs('media.controls/fastForward') > 0, 'next');
+      mock.setApp('netflix');
+      await page.waitForSelector('#np-next', { state: 'hidden' });
+
+      // volume: drag, tap ends, mute
+      mock.answer('audio/setVolume', { volume: 20 });
+      await page.waitForFunction(() => document.querySelector('#vol .vn').textContent === '20');
+      const v = await page.locator('#vol').boundingBox();
+      await page.mouse.move(v.x + v.width / 2, v.y + v.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(v.x + v.width / 2 + v.width * 0.4, v.y + v.height / 2, { steps: 8 });
+      await page.mouse.up();
+      await until(() => mock.state.volume === 40, `volume drag to 40 (is ${mock.state.volume})`);
+      ok(true, 'volume drag sets 40 on the TV');
+      await page.mouse.click(v.x + v.width - 20, v.y + v.height / 2);
+      await until(() => mock.state.volume === 41, 'tap right end = up');
+      await page.mouse.click(v.x + 20, v.y + v.height / 2);
+      await until(() => mock.state.volume === 40, 'tap left end = down');
+      await page.mouse.click(v.x + v.width / 2, v.y + v.height / 2);
+      await sleep(300);
+      ok(mock.state.volume === 40, 'volume ends step, middle tap does nothing');
+      await page.click('#mute');
+      await until(() => mock.state.muted === true, 'muted');
+      await page.waitForSelector('#vol.muted');
+      ok((await page.getAttribute('#mute', 'aria-pressed')) === 'true', 'mute shows muted state');
+      await page.click('#mute');
+      await until(() => mock.state.muted === false, 'unmuted');
+
+      // More sheet
+      await page.click('[data-act="sheet"][data-arg="more"]');
+      await page.waitForSelector('#sheet-more:not([hidden])');
+      const heads = await page.$$eval('#more-body h4', (hs) => hs.map((x) => x.textContent));
+      ok(['Playback', 'Numbers', 'Channels and guide', 'Colour keys', 'TV', 'While watching', 'Inputs', 'Home Assistant', 'Theme'].every((x) => heads.includes(x)), `More sections: ${heads.join(', ')}`);
+      ok(!(await page.$('#more-body [data-arg="POWER"]')), 'no power key in More');
+      if (w === 390) await shot('more');
+      await page.click('#more-body [data-arg="RED"]');
+      await until(() => frames('RED') > 0, 'red');
+      ok(true, 'colour key sends RED');
+      // error toast: make the TV refuse input switching
+      const orig = mock.answer.bind(mock);
+      mock.answer = (uri, p) => (uri === 'tv/switchInput' ? null : orig(uri, p));
+      await page.click('#more-body [data-act="input"]');
+      await page.waitForSelector('#toast.show');
+      ok(/404|no such/.test(await page.textContent('#toast')), `error toast: "${await page.textContent('#toast')}"`);
+      mock.answer = orig;
+      // theme control
+      await page.click('[data-act="sheet"][data-arg="more"]');
+      await page.click('#more-body [data-act="theme"][data-arg="dark"]');
+      ok((await page.getAttribute('html', 'data-theme')) === 'dark', 'Theme: Dark');
+      await page.click('#more-body [data-act="theme"][data-arg="light"]');
+      ok((await page.getAttribute('html', 'data-theme')) === 'light', 'Theme: Light');
+      await page.click('#more-body [data-act="theme"][data-arg="auto"]');
+      await page.click('#sheet-more [data-act="close"]');
+      // all apps sheet
+      await page.click('[data-act="sheet"][data-arg="apps"]');
+      const nApps = await page.$$eval('#apps-body .appb', (b) => b.length);
+      ok(nApps >= 6, `All apps lists ${nApps}`);
+      await page.click('#apps-body .appb[data-arg="com.disney.disneyplus-prod"]');
+      await until(() => mock.state.appId === 'com.disney.disneyplus-prod', 'disney launched');
+      ok(await page.isHidden('#layer'), 'launch from All apps closes the sheet');
+
+      // fallback tiles: mock icons are not real PNGs
+      ok((await page.$$('#apps .art img')).length === 0 && (await page.textContent('#apps .appb[data-arg="netflix"] .art')).trim() === 'N', 'broken icons fall back to initials');
+
+      if (w === 390) {
+        // movie mode (fake Home Assistant) -> dark in Auto
+        haStates['input_boolean.movie_mode'] = 'on';
+        await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark', null, { timeout: 3000 });
+        ok(true, 'movie mode on -> dark (Auto)');
+        mock.setPlay('playing');
+        await page.waitForFunction(() => document.querySelector('#np-sub').textContent === 'Playing');
+        await shot('dark');
+        haStates['input_boolean.movie_mode'] = 'off';
+        await page.waitForFunction(() => document.documentElement.dataset.theme === 'light', null, { timeout: 3000 });
+        ok(true, 'movie mode off -> light');
+      }
+
+      // TV off -> power screen
+      mock.offline = true;
+      mock.dropAll();
+      await page.waitForSelector('#off:not([hidden])', { timeout: 5000 });
+      ok((await page.textContent('#off-h')) === 'TV is off' && (await page.isVisible('#bigpow')), 'off screen with big power button');
+      await shot('off');
+      mock.offline = false;
+      await page.waitForSelector('#main:not([hidden])', { timeout: 8000 });
+      ok(true, 'remote returns when the TV is back');
+
+      ok(errors.length === 0, `no JS errors ${errors.length ? JSON.stringify(errors) : ''}`);
+      await ctx.close();
+    }
+
+    // server down
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+    const page = await ctx.newPage();
+    await page.goto(url);
+    await page.waitForSelector('#main:not([hidden])');
+    for (const c of srv.clients) c.terminate();
+    srv.server.close();
+    srv.wss.close();
+    await page.waitForFunction(() => /Can't reach the remote/.test(document.querySelector('#off-h').textContent), null, { timeout: 5000 });
+    ok(true, 'server down screen');
+    await ctx.close();
+  } finally {
+    await browser.close();
+    srv.server.close();
+    tv.stop();
+    capture.unwatch?.('x');
+    await mock.stop();
+  }
+  console.log(failures ? `\n${failures} FAILED` : '\nall ok');
+  process.exit(failures ? 1 : 0);
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

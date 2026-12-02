@@ -3,98 +3,194 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#b5562f">
+<meta name="theme-color" content="#efe6d8">
+<meta name="color-scheme" content="light dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="TV Remote">
+<title>TV Remote</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg">
-<title>TV Remote</title>
-<style>
-  /* Placeholder test UI: the real design comes once Just picks a direction. */
-  :root { --bg:#1d1a17; --tile:#2c2622; --fg:#f4ece4; --acc:#c9683f; --muted:#a8998c; }
-  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.3 system-ui, sans-serif; padding:16px; max-width:480px; margin-inline:auto; }
-  .bar { display:flex; justify-content:space-between; align-items:center; gap:8px; background:var(--tile); border-radius:20px; padding:12px 16px; }
-  .muted { color:var(--muted); font-size:13px; }
-  button { background:var(--tile); color:var(--fg); border:0; border-radius:18px; min-height:56px; font:inherit; font-weight:600; }
-  button:active { transform:scale(.96); filter:brightness(1.3); }
-  .grid { display:grid; gap:10px; margin-top:12px; }
-  .g3 { grid-template-columns:repeat(3,1fr); } .g4 { grid-template-columns:repeat(4,1fr); }
-  .ok { background:var(--acc); border-radius:50%; aspect-ratio:1; }
-  .apps { display:flex; gap:10px; overflow-x:auto; margin-top:12px; padding-bottom:4px; }
-  .apps button { flex:0 0 auto; padding:0 14px; display:flex; align-items:center; gap:8px; }
-  .apps img { width:28px; height:28px; border-radius:6px; }
-  input { width:100%; min-height:52px; border-radius:16px; border:0; padding:0 14px; font:inherit; background:#3a322c; color:var(--fg); }
-  #off { position:fixed; inset:0; display:none; place-items:center; background:var(--bg); }
-  #off button { width:60vmin; height:60vmin; border-radius:50%; background:var(--acc); font-size:28px; }
-  details { margin-top:12px; } summary { padding:12px 0; color:var(--muted); }
-  #pad { margin-top:12px; height:220px; border-radius:24px; background:var(--tile); touch-action:none; display:grid; place-items:center; color:var(--muted); }
-</style>
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+<script>
+  // Pick the palette before first paint (app.js refines it once the add-on says if movie mode exists).
+  (function () {
+    var t = 'auto';
+    try { t = localStorage.getItem('remote.theme') || 'auto'; } catch (e) {}
+    var dark = t === 'dark' || (t === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  })();
+</script>
+<script type="module" src="app.js"></script>
 </head>
 <body>
-<div class="bar"><div><b id="app">…</b> <span id="play" class="muted"></span><div id="conn" class="muted"></div></div><button id="pp" style="min-width:56px;display:none">⏯</button></div>
-<div class="apps" id="apps"></div>
-<div class="grid g3">
-  <span></span><button data-b="UP">▲</button><span></span>
-  <button data-b="LEFT">◀</button><button class="ok" data-b="ENTER">OK</button><button data-b="RIGHT">▶</button>
-  <button data-b="BACK">Back</button><button data-b="DOWN">▼</button><button data-b="HOME">Home</button>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="3.6" height="14" rx="1" fill="currentColor"/><rect x="13.9" y="5" width="3.6" height="14" rx="1" fill="currentColor"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></symbol>
+<symbol id="i-rew" viewBox="0 0 24 24"><path d="M11.5 6.5v11L3.5 12zM20.5 6.5v11l-8-5.5z" fill="currentColor"/></symbol>
+<symbol id="i-ff" viewBox="0 0 24 24"><path d="M12.5 6.5v11l8-5.5zM3.5 6.5v11l8-5.5z" fill="currentColor"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+<symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-spk" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/></symbol>
+<symbol id="i-spk3" viewBox="0 0 24 24"><path d="M3 9.5h3.5L11 5.5v13l-4.5-4H3z" fill="currentColor"/><path d="M15 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
+<symbol id="i-mute" viewBox="0 0 24 24"><path d="M3 9.5h3.5L11 5.5v13l-4.5-4H3z" fill="currentColor"/><path d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M5.5 18.5l1.9-1.9M16.6 7.4l1.9-1.9"/><circle cx="12" cy="12" r="6.6"/></symbol>
+<symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M18 7h2M4 17h3M11 17h9"/><circle cx="15.5" cy="7" r="2.3"/><circle cx="8.8" cy="17" r="2.3"/></symbol>
+<symbol id="i-input" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M8 21h8M8.5 10.7h7M12.5 7.8l3 2.9-3 2.9"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6h.01"/></symbol>
+<symbol id="i-guide" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11M3 14.5h18"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><path d="M9 7h11M9 12h11M9 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01"/></symbol>
+<symbol id="i-exit" viewBox="0 0 24 24"><path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4M6 12h9"/></symbol>
+<symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.8" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/></symbol>
+<symbol id="i-subs" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 12.5h4M13.5 12.5H17M7 15.5h7"/></symbol>
+<symbol id="i-audio" viewBox="0 0 24 24"><path d="M9 18V6.5l10-2V16"/><circle cx="6.8" cy="18" r="2.3"/><circle cx="16.8" cy="16" r="2.3"/></symbol>
+<symbol id="i-screenoff" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M8 21h8M4 3l16 16"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+<symbol id="i-left" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+<symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+<symbol id="i-touch" viewBox="0 0 24 24"><path d="M9 12V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M12 10.5a1.5 1.5 0 0 1 3 0V12M15 11.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1a5 5 0 0 1-4-2l-2.6-3.6a1.5 1.5 0 0 1 2.3-1.9L9 15.3"/></symbol>
+<symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M8 21h8"/></symbol>
+<symbol id="i-dpad" viewBox="0 0 24 24"><path d="M9.5 3h5v6.5H21v5h-6.5V21h-5v-6.5H3v-5h6.5z"/></symbol>
+<symbol id="i-enter" viewBox="0 0 24 24"><path d="M20 5v7a3 3 0 0 1-3 3H5"/><path d="M9 11l-4 4 4 4"/></symbol>
+<symbol id="i-bksp" viewBox="0 0 24 24"><path d="M8.5 5H20a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H8.5L2.5 12z"/><path d="M11.5 9.5l5 5M16.5 9.5l-5 5"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-wifioff" viewBox="0 0 24 24"><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01M3 3l18 18"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
+<symbol id="i-ptr" viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.6L10 19z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+<symbol id="i-keys" viewBox="0 0 24 24"><rect x="3" y="3" width="4.6" height="4.6" rx="1.3"/><rect x="9.7" y="3" width="4.6" height="4.6" rx="1.3"/><rect x="16.4" y="3" width="4.6" height="4.6" rx="1.3"/><rect x="3" y="9.7" width="4.6" height="4.6" rx="1.3"/><rect x="9.7" y="9.7" width="4.6" height="4.6" rx="1.3"/><rect x="16.4" y="9.7" width="4.6" height="4.6" rx="1.3"/><rect x="3" y="16.4" width="4.6" height="4.6" rx="1.3"/><rect x="9.7" y="16.4" width="4.6" height="4.6" rx="1.3"/><rect x="16.4" y="16.4" width="4.6" height="4.6" rx="1.3"/></symbol>
+<symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 6v12L9 12z" fill="currentColor"/><path d="M6 6v12"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="M6 6v12l9-6z" fill="currentColor"/><path d="M18 6v12"/></symbol>
+<symbol id="i-rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor"/></symbol>
+<symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5M11 8.5v5M8.5 11h5"/></symbol>
+<symbol id="i-pic" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/><circle cx="15.5" cy="8.5" r="1.5"/></symbol>
+<symbol id="i-ha" viewBox="0 0 24 24"><path d="M3 11.5l9-7.5 9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><circle cx="12" cy="14" r="2.2"/></symbol>
+</svg>
+
+<div class="shell">
+  <div class="deco" id="deco" aria-hidden="true"></div>
+
+  <main class="main" id="main" hidden>
+    <header class="hd">
+      <svg class="plant" viewBox="0 0 64 56" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M32 36C30 26 22 18 12 16c2 10 10 18 20 20zM32 36c2-11 10-20 21-22-1 11-9 20-21 22zM32 36V10M32 22c-4-5-4-10 0-14 4 4 4 9 0 14z"/><path d="M22 27l10 9M42 25l-10 11"/></g><path d="M20 36h24l-3 18H23z" fill="var(--acc)"/><path d="M18 36h28v5H18z" fill="var(--acc)" opacity=".75"/></svg>
+      <h1 class="hd-t">Living room</h1>
+      <button type="button" class="pow" data-act="power-off" aria-label="Turn TV off"><svg class="i"><use href="#i-power"/></svg></button>
+    </header>
+
+    <nav class="cluster" aria-label="Main keys">
+      <button type="button" class="ct" data-act="key" data-arg="HOME"><span class="circ"><svg class="i"><use href="#i-home"/></svg></span>Home</button>
+      <button type="button" class="ct" data-act="sheet" data-arg="kbd"><span class="circ"><svg class="i"><use href="#i-keyboard"/></svg></span>Keyboard</button>
+      <button type="button" class="ct" data-act="mute" id="mute" aria-pressed="false"><span class="circ"><svg class="i"><use href="#i-mute"/></svg></span><span class="lbl">Mute</span></button>
+      <button type="button" class="ct" data-act="sheet" data-arg="more"><span class="circ"><svg class="i"><use href="#i-keys"/></svg></span>More</button>
+    </nav>
+
+    <div class="apps" id="apps" role="group" aria-label="Apps"></div>
+
+    <div class="seg" id="tabs" role="group" aria-label="Mode">
+      <button type="button" data-act="tab" data-arg="buttons" aria-pressed="true"><svg class="i"><use href="#i-dpad"/></svg>Buttons</button>
+      <button type="button" data-act="tab" data-arg="touch" aria-pressed="false"><svg class="i"><use href="#i-touch"/></svg>Touchpad</button>
+      <button type="button" data-act="tab" data-arg="mini" aria-pressed="false" hidden><svg class="i"><use href="#i-tv"/></svg>Mini TV</button>
+    </div>
+
+    <div class="zone">
+      <div class="surf" id="surf-buttons">
+        <div class="dpad" id="dpad">
+          <button type="button" class="dp up" data-dir="UP" aria-label="Up"><svg class="i"><use href="#i-up"/></svg></button>
+          <button type="button" class="dp dn" data-dir="DOWN" aria-label="Down"><svg class="i"><use href="#i-down"/></svg></button>
+          <button type="button" class="dp lf" data-dir="LEFT" aria-label="Left"><svg class="i"><use href="#i-left"/></svg></button>
+          <button type="button" class="dp rt" data-dir="RIGHT" aria-label="Right"><svg class="i"><use href="#i-right"/></svg></button>
+          <button type="button" class="ok" data-dir="ENTER" aria-label="OK">OK</button>
+        </div>
+      </div>
+      <div class="surf" id="surf-touch" hidden>
+        <div class="pad" id="pad" aria-label="Touchpad">
+          <div class="dot"></div>
+          <div class="hint">Drag to move the pointer. Tap to click. Two fingers or the strip scroll.</div>
+          <div class="strip" id="strip" aria-hidden="true"><svg class="i"><use href="#i-up"/></svg>Scroll<svg class="i"><use href="#i-down"/></svg></div>
+        </div>
+      </div>
+      <div class="surf" id="surf-mini" hidden>
+        <div class="mini-tv" id="mini" role="button" tabindex="-1" aria-label="Live picture of the TV: tap to click there">
+          <img id="mini-img" alt="" hidden>
+          <div class="tv-msg" id="mini-msg" hidden></div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="c1"><button type="button" class="wide" data-act="key" data-arg="BACK"><span class="ic"><svg class="i"><use href="#i-back"/></svg></span>Back</button></div>
+        <div class="c2">
+          <div class="trk" id="vol" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="lay"><span class="end lo"><svg class="i si"><use href="#i-spk"/></svg><svg class="i mi"><use href="#i-mute"/></svg></span><b class="vn">–</b><span class="end hi"><svg class="i"><use href="#i-spk3"/></svg></span></div>
+            <div class="lay fill"><span class="end lo"><svg class="i si"><use href="#i-spk"/></svg><svg class="i mi"><use href="#i-mute"/></svg></span><b class="vn">–</b><span class="end hi"><svg class="i"><use href="#i-spk3"/></svg></span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <button type="button" class="circ" data-act="search" aria-label="Search in this app"><svg class="i"><use href="#i-search"/></svg></button>
+        <div class="npc" id="np" role="group" aria-label="Now playing">
+          <span id="np-art"></span>
+          <div class="np-t"><b><i class="ld" id="np-dot" hidden></i><span id="np-title">TV</span></b><span id="np-sub"></span></div>
+          <div class="trans">
+            <button type="button" class="circ sk" data-act="media" data-arg="rewind" aria-label="Previous track" id="np-prev" hidden><svg class="i"><use href="#i-prev"/></svg></button>
+            <button type="button" class="circ pri" data-act="pp" id="np-pp" aria-label="Play or pause"><svg class="i"><use href="#i-play"/></svg></button>
+            <button type="button" class="circ sk" data-act="media" data-arg="fastForward" aria-label="Next track" id="np-next" hidden><svg class="i"><use href="#i-next"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <section class="off" id="off" aria-live="polite">
+    <svg class="i top-ic" id="off-ic" hidden><use href="#i-wifioff"/></svg>
+    <h2 id="off-h">Connecting…</h2>
+    <button type="button" class="bigpow" data-act="power-on" id="bigpow" aria-label="Turn TV on"><svg class="i"><use href="#i-power"/></svg></button>
+    <p id="off-p"></p>
+  </section>
 </div>
-<div class="grid g4">
-  <button data-v="down">Vol −</button><button data-v="mute">Mute</button><button data-v="up">Vol +</button><button id="search">Search</button>
+
+<div class="layer" id="layer" hidden>
+  <div class="scrim" data-act="close"></div>
+
+  <div class="sheet" id="sheet-more" role="dialog" aria-modal="true" aria-labelledby="more-t" hidden>
+    <div class="grab"></div>
+    <div class="sh-h"><span class="sh-t"><b id="more-t">More keys</b><span>Every Magic Remote key</span></span><button type="button" class="circ sm" data-act="close" aria-label="Close"><svg class="i"><use href="#i-close"/></svg></button></div>
+    <div class="sheet-body" id="more-body"></div>
+  </div>
+
+  <div class="sheet" id="sheet-apps" role="dialog" aria-modal="true" aria-labelledby="apps-t" hidden>
+    <div class="grab"></div>
+    <div class="sh-h"><span class="sh-t"><b id="apps-t">All apps</b><span>Tap to open on the TV</span></span><button type="button" class="circ sm" data-act="close" aria-label="Close"><svg class="i"><use href="#i-close"/></svg></button></div>
+    <div class="sheet-body" id="apps-body"></div>
+  </div>
+
+  <div class="sheet" id="sheet-kbd" role="dialog" aria-modal="true" aria-labelledby="kbd-t" hidden>
+    <div class="grab"></div>
+    <div class="sh-h"><span class="sh-t"><b id="kbd-t">Typing on the TV</b><span id="kbd-sub">What you type appears on the TV</span></span><button type="button" class="circ sm" data-act="close" aria-label="Close"><svg class="i"><use href="#i-close"/></svg></button></div>
+    <div class="sheet-body">
+      <div class="kb-field">
+        <input id="kb-in" type="text" placeholder="Tap to type" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="enter" aria-label="Text sent to the TV">
+        <button type="button" class="circ sm" data-act="kb-clear" aria-label="Clear text"><svg class="i"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="kb-bot">
+        <button type="button" data-act="kb-del"><svg class="i"><use href="#i-bksp"/></svg>Delete</button>
+        <button type="button" class="ent" data-act="kb-enter"><svg class="i"><use href="#i-enter"/></svg>Enter</button>
+      </div>
+    </div>
+  </div>
 </div>
-<div class="grid"><input id="kb" placeholder="Type on the TV (opens by itself when the TV asks)" autocomplete="off"></div>
-<div id="pad">touchpad: drag to move, tap to click</div>
-<details><summary>More keys</summary><div class="grid g4" id="more"></div></details>
-<div class="muted" style="margin-top:16px">Placeholder test page, final design pending. <span id="vol"></span></div>
-<div id="off"><div style="text-align:center"><button id="power">⏻</button><p class="muted" id="offmsg">TV is off</p></div></div>
-<script>
-const $ = (s) => document.querySelector(s);
-let ws, state = {}, apps = [], favs = [], nid = 0;
-function connect() {
-  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + location.pathname.replace(/[^/]*$/, '') + 'ws');
-  ws.onmessage = (e) => { const m = JSON.parse(e.data);
-    if (m.type === 'hello') { state = m.state; apps = m.apps; favs = m.favorites; more(m.buttons); }
-    if (m.type === 'state') state = m.state;
-    if (m.type === 'apps') { apps = m.apps; favs = m.favorites; }
-    if (m.type === 'result' && !m.ok) console.warn(m.error);
-    render(); };
-  ws.onclose = () => { state.connection = 'server'; render(); setTimeout(connect, 1500); };
-}
-const cmd = (c) => ws && ws.readyState === 1 && ws.send(JSON.stringify({ ...c, id: ++nid }));
-function render() {
-  const on = state.connection === 'connected' && state.power !== 'off';
-  $('#off').style.display = on ? 'none' : 'grid';
-  $('#offmsg').textContent = state.connection === 'pairing' ? 'Accept the prompt on the TV' : state.connection === 'server' ? 'Remote server unreachable' : 'TV is off';
-  $('#app').textContent = state.appTitle || '–';
-  $('#play').textContent = state.playState || '';
-  $('#pp').style.display = state.playState ? '' : 'none';
-  $('#conn').textContent = state.tv?.model || '';
-  $('#vol').textContent = state.volume != null ? `Volume ${state.volume}${state.muted ? ' (muted)' : ''}` : '';
-  if (state.keyboard?.open && document.activeElement !== $('#kb')) $('#kb').focus();
-  const list = [...favs.map((id) => apps.find((a) => a.id === id)).filter(Boolean), ...apps.filter((a) => !favs.includes(a.id))];
-  $('#apps').replaceChildren(...list.map((a) => { const b = document.createElement('button');
-    b.innerHTML = (a.icon ? `<img src="${a.icon}" alt="">` : '') + `<span></span>`; b.lastChild.textContent = a.title;
-    b.onclick = () => cmd({ type: 'launch', appId: a.id }); return b; }));
-}
-function more(groups) { $('#more').replaceChildren(...Object.values(groups).flat().map((n) => { const b = document.createElement('button');
-  b.textContent = n; b.onclick = () => cmd({ type: 'button', name: n }); return b; })); }
-document.querySelectorAll('[data-b]').forEach((b) => b.onclick = () => { navigator.vibrate?.(10); cmd({ type: 'button', name: b.dataset.b }); });
-document.querySelectorAll('[data-v]').forEach((b) => b.onclick = () => cmd({ type: 'volume', action: b.dataset.v }));
-$('#pp').onclick = () => cmd({ type: 'playPause' });
-$('#power').onclick = () => cmd({ type: 'power', action: 'on' });
-$('#search').onclick = () => cmd({ type: 'search' });
-let last = '';
-$('#kb').oninput = (e) => { const v = e.target.value;
-  if (v.startsWith(last)) cmd({ type: 'text', action: 'insert', text: v.slice(last.length) });
-  else cmd({ type: 'text', action: 'insert', text: v, replace: true });
-  last = v; };
-$('#kb').onkeydown = (e) => { if (e.key === 'Enter') { cmd({ type: 'text', action: 'enter' }); e.target.value = last = ''; }
-  if (e.key === 'Backspace' && !e.target.value) cmd({ type: 'text', action: 'delete', count: 1 }); };
-let p = null, moved = false;
-$('#pad').onpointerdown = (e) => { p = [e.clientX, e.clientY]; moved = false; e.target.setPointerCapture(e.pointerId); };
-$('#pad').onpointermove = (e) => { if (!p) return; const dx = e.clientX - p[0], dy = e.clientY - p[1];
-  if (Math.abs(dx) + Math.abs(dy) > 1) { cmd({ type: 'move', dx: dx * 1.5, dy: dy * 1.5 }); p = [e.clientX, e.clientY]; moved = true; } };
-$('#pad').onpointerup = () => { if (!moved) cmd({ type: 'click' }); p = null; };
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-connect();
-</script>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>
