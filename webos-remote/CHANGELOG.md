@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+- D-pad joystick: hold a finger anywhere on the D-pad and drag in a direction (more than about
+  24px) to press that arrow. The first press goes out at once and it keeps repeating while you
+  hold, faster the further you drag. Drag the other way to switch, back to the middle to pause,
+  let go to stop. A drag never presses OK. A small dot follows your finger, the active arrow lights
+  up and the phone gives a short buzz per press.
+- Taps on the arrows and OK work as before; holding an arrow still keeps repeating it as before.
+  The old one-shot swipe on the D-pad is now part of the joystick.
+
 ## 0.4.0
 
 Second round from the real-TV test:

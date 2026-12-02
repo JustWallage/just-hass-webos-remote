@@ -211,6 +211,17 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
   background: var(--acc); color: var(--accInk); font-weight: 800; font-size: 7.5cqw; box-shadow: 0 0 28px var(--glow); padding: 0;
 }
 
+.dpad .dp.on { color: var(--acc); background: var(--glow); }
+.dpad .knob {
+  position: absolute; left: 50%; top: 50%; width: 16%; aspect-ratio: 1; border-radius: 50%; pointer-events: none;
+  background: var(--acc); opacity: 0; box-shadow: 0 0 22px var(--glow); transform: translate(-50%, -50%);
+  transition: opacity 0.12s; z-index: 0;
+}
+.dpad .dp, .dpad .ok { z-index: 1; }
+.dpad.joy .knob { opacity: 0.85; }
+.dpad.joy .ok { opacity: 0.35; box-shadow: none; }
+.dpad .ok { transition: opacity 0.12s; }
+
 /* volume: number inside the track; the fill is exactly the volume (0 = no fill at all) */
 .trk {
   --h: calc(64px * var(--s));

@@ -203,7 +203,7 @@ const ok = (cond, msg) => {
       ok((await page.evaluate(() => history.state)) === null, 'no leftover history entry');
       await shot('main');
 
-      // D-pad tap, hold repeat, swipe
+      // D-pad tap, hold repeat, swipe, joystick
       let before = frames('UP');
       await page.click('#dpad .up');
       await until(() => frames('UP') === before + 1, 'UP tap');
@@ -226,6 +226,58 @@ const ok = (cond, msg) => {
       await page.mouse.up();
       await sleep(200);
       ok(frames('RIGHT') === b4.r + 1 && frames('ENTER') === b4.e && frames('LEFT') === b4.l, 'swipe right = one RIGHT, no click');
+
+      // Joystick: hold + drag from anywhere on the D-pad (here: from OK)
+      const cx = dp.x + dp.width / 2;
+      const cy = dp.y + dp.height / 2;
+      const cnt = () => ({ u: frames('UP'), d: frames('DOWN'), l: frames('LEFT'), r: frames('RIGHT'), e: frames('ENTER') });
+      const diff = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, b[k] - a[k]]));
+      let c0 = cnt();
+      await page.mouse.move(cx, cy);
+      await page.mouse.down();
+      await page.mouse.move(cx + 12, cy, { steps: 3 });
+      await sleep(100);
+      ok(diff(c0, cnt()).r === 0, 'joystick: nothing below the 24px threshold');
+      await page.mouse.move(cx + 30, cy, { steps: 3 });
+      await until(() => frames('RIGHT') === c0.r + 1, 'joystick first RIGHT');
+      ok(true, 'joystick: first RIGHT sent at once past the threshold');
+      ok(await page.evaluate(() => document.querySelector('#dpad').classList.contains('joy') && document.querySelector('#dpad .rt').classList.contains('on')), 'joystick: knob shown, RIGHT lit');
+      await sleep(1000);
+      const near = diff(c0, cnt()).r;
+      ok(near >= 3 && near <= 5, `joystick near (30px, ~1.1s): slow repeat (${near} RIGHT)`);
+      let c1 = cnt();
+      await page.mouse.move(cx + dp.width * 0.42, cy, { steps: 3 });
+      await sleep(1000);
+      const far = diff(c1, cnt()).r;
+      ok(far >= 7 && far > near, `joystick far: faster repeat (${far} RIGHT in 1s)`);
+      c1 = cnt();
+      await page.mouse.move(cx + 10, cy + dp.width * 0.3, { steps: 4 });
+      await sleep(80);
+      const sw = cnt();
+      await sleep(700);
+      const c2 = cnt();
+      ok(c2.r === sw.r && diff(c1, c2).d >= 3, `joystick: switch to DOWN (${diff(c1, c2).d} DOWN, RIGHT stopped)`);
+      ok(await page.evaluate(() => document.querySelector('#dpad .dn').classList.contains('on') && !document.querySelector('#dpad .rt').classList.contains('on')), 'joystick: DOWN lit after the switch');
+      await page.mouse.move(cx + 4, cy + 4, { steps: 3 });
+      await sleep(80);
+      const dz = cnt();
+      await sleep(500);
+      ok(JSON.stringify(dz) === JSON.stringify(cnt()), 'joystick: back in the dead zone pauses');
+      await page.mouse.move(cx - dp.width * 0.3, cy, { steps: 3 });
+      await until(() => frames('LEFT') > dz.l, 'joystick LEFT');
+      await page.mouse.up();
+      await sleep(80);
+      const rel = cnt();
+      await sleep(600);
+      ok(JSON.stringify(rel) === JSON.stringify(cnt()), 'joystick: release stops');
+      ok(cnt().e === c0.e, 'joystick: no OK after a drag (started on OK)');
+      ok(await page.evaluate(() => !document.querySelector('#dpad').classList.contains('joy') && !document.querySelector('#dpad .on')), 'joystick: knob and highlight gone after release');
+      c0 = cnt();
+      await page.click('#dpad .ok');
+      await page.click('#dpad .lf');
+      await sleep(250);
+      const tp = diff(c0, cnt());
+      ok(tp.e === 1 && tp.l === 1 && tp.r === 0 && tp.u === 0 && tp.d === 0, 'after the joystick, taps still send one OK / one LEFT');
 
       // tabs
       await page.click('#tabs [data-arg="touch"]');
