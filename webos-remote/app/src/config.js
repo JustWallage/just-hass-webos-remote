@@ -1,0 +1,36 @@
+import fs from 'node:fs';
+
+export const DEFAULTS = {
+  tv_host: '',
+  tv_mac: '',
+  port: 8765,
+  wol_broadcast: '255.255.255.255',
+  favorites: ['netflix', 'youtube.leanback.v4', 'Videoland', 'NPO Start'],
+  mini_tv: false,
+  mini_tv_interval_ms: 1000,
+  pointer_scale: 1,
+  screen_width: 1920,
+  screen_height: 1080,
+  ha_shortcuts: [],
+  theme_entity: 'input_boolean.movie_mode',
+  ha_url: '',
+  ha_token: '',
+  log_level: 'info',
+};
+
+/** Options come from /data/options.json (written by the Supervisor) with env overrides for dev. */
+export function loadConfig({ optionsPath = process.env.OPTIONS_PATH || '/data/options.json', env = process.env } = {}) {
+  let opts = {};
+  try {
+    opts = JSON.parse(fs.readFileSync(optionsPath, 'utf8'));
+  } catch {
+    opts = {};
+  }
+  const cfg = { ...DEFAULTS, ...opts };
+  if (env.TV_HOST) cfg.tv_host = env.TV_HOST;
+  if (env.TV_MAC) cfg.tv_mac = env.TV_MAC;
+  if (env.PORT) cfg.port = Number(env.PORT);
+  cfg.data_dir = env.DATA_DIR || '/data';
+  cfg.supervisor_token = env.SUPERVISOR_TOKEN || '';
+  return cfg;
+}

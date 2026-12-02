@@ -1,0 +1,265 @@
+import { test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import dgram from 'node:dgram';
+import { MockTv } from './mock-tv.js';
+import { TvClient } from '../src/tv.js';
+import { Store } from '../src/store.js';
+import { runSearch } from '../src/search.js';
+import { Capture } from '../src/capture.js';
+import { magicPacket, normalizeMac, wake } from '../src/wol.js';
+
+const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+const until = async (fn, ms = 2000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = await fn();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error('condition not met in time');
+};
+
+let mock, dir, store, tv;
+
+function client(extra = {}) {
+  return new TvClient({
+    host: '127.0.0.1',
+    wsPort: mock.port,
+    wssPort: 1, // nothing listens: exercises the wss -> ws fallback
+    store,
+    reconnectMs: 50,
+    fastReconnectMs: 20,
+    connectTimeoutMs: 500,
+    log: quiet,
+    ...extra,
+  });
+}
+
+beforeEach(async () => {
+  mock = await new MockTv().start();
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webos-remote-'));
+  store = new Store(path.join(dir, 'state.json'));
+});
+
+afterEach(async () => {
+  await tv?.stop();
+  tv = null;
+  await mock.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('pairs on first connect, stores the client key, reuses it without a prompt', async () => {
+  let prompts = 0;
+  mock.on('prompt', () => prompts++);
+  tv = client();
+  const states = [];
+  tv.on('state', (s) => states.push(s.connection));
+  tv.start();
+  await until(() => tv.state.connection === 'connected');
+  assert.ok(states.includes('pairing'), 'went through the pairing state');
+  assert.equal(prompts, 1);
+  assert.equal(store.get('clientKey'), 'mock-client-key-123');
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'));
+  assert.equal(saved.clientKey, 'mock-client-key-123');
+  assert.equal(saved.preferWss, false, 'remembers that plain ws worked');
+
+  await tv.stop();
+  tv = client();
+  tv.start();
+  await until(() => tv.state.connection === 'connected');
+  assert.equal(prompts, 1, 'no second prompt');
+  assert.equal(mock.registrations.at(-1).key, 'mock-client-key-123');
+});
+
+test('falls back to the basic manifest when the TV refuses the extended one', async () => {
+  await mock.stop();
+  mock = await new MockTv({ rejectExtended: true }).start();
+  tv = client();
+  tv.start();
+  await until(() => tv.state.connection === 'connected');
+  assert.equal(store.get('extendedManifest'), false);
+  assert.ok(mock.registrations[0].permissions > mock.registrations.at(-1).permissions);
+});
+
+test('reports a refused pairing and stays disconnected', async () => {
+  await mock.stop();
+  mock = await new MockTv({ autoAccept: false }).start();
+  mock.on('prompt', () => {
+    // user presses "Deny"
+    setTimeout(() => {
+      for (const c of mock.wss.clients) c.send(JSON.stringify({ type: 'error', id: 'register_0', error: '403 User denied access' }));
+    }, 10);
+  });
+  tv = client({ reconnectMs: 10000 });
+  tv.start();
+  await until(() => tv.state.pairingError);
+  assert.match(tv.state.pairingError, /denied/);
+  assert.equal(tv.state.connection, 'disconnected');
+});
+
+test('reads TV info, MAC, apps, inputs and live status', async () => {
+  tv = client();
+  const appsEvt = new Promise((r) => tv.once('apps', r));
+  tv.start();
+  await until(() => tv.state.connection === 'connected');
+  await appsEvt;
+  await until(() => tv.state.mac && tv.state.volume !== null && tv.inputs.length);
+  assert.equal(tv.state.mac, 'a8:23:fe:01:02:03', 'wired MAC preferred');
+  assert.equal(store.get('mac'), 'a8:23:fe:01:02:03');
+  assert.equal(tv.state.tv.model, 'OLED48CX6LB');
+  assert.equal(tv.state.volume, 12);
+  assert.equal(tv.state.muted, false);
+  assert.equal(tv.state.power, 'on');
+  assert.deepEqual(tv.apps.map((a) => a.id).slice(0, 2), ['netflix', 'youtube.leanback.v4']);
+  assert.equal(tv.inputs[0].id, 'HDMI_1');
+
+  // pushed updates: app switch, play state, volume
+  await tv.launch('netflix');
+  await until(() => tv.state.appId === 'netflix');
+  assert.equal(tv.state.appTitle, 'Netflix');
+  assert.equal(tv.state.appKind, 'app');
+  await tv.media('play');
+  await until(() => tv.state.playState === 'playing');
+  await tv.media('pause');
+  await until(() => tv.state.playState === 'paused');
+  await tv.volumeUp();
+  await until(() => tv.state.volume === 13);
+  await tv.setMute(true);
+  await until(() => tv.state.muted === true);
+  mock.push('com.webos.service.tvpower/power/getPowerState', { state: 'Screen Off' });
+  await until(() => tv.state.power === 'screen_off');
+});
+
+test('buttons, touchpad and scroll go over the pointer socket', async () => {
+  tv = client();
+  tv.start();
+  await until(() => tv.state.connection === 'connected');
+  await tv.button('UP');
+  await tv.button('5');
+  await tv.button('RED');
+  await tv.button('QMENU');
+  await tv.move(10.4, -3);
+  await tv.move(1, 1, true);
+  await tv.click();
+  await tv.scroll(0, 5);
+  await until(() => mock.pointerFrames.length >= 8);
+  assert.deepEqual(mock.pointerFrames, [
+    'type:button\nname:UP\n\n',
+    'type:button\nname:5\n\n',
+    'type:button\nname:RED\n\n',
+    'type:button\nname:QMENU\n\n',
+    'type:move\ndx:10\ndy:-3\ndown:0\n\n',
+    'type:move\ndx:1\ndy:1\ndown:1\n\n',
+    'type:click\n\n',
+    'type:scroll\ndx:0\ndy:5\n\n',
+  ]);
+  await assert.rejects(tv.button('SELF_DESTRUCT'), /unknown button/);
+});
+
+test('keyboard: IME focus event opens/closes, text goes via insertText/delete/enter', async () => {
+  tv = client();
+  tv.start();
+  await until(() => tv.state.connection === 'connected');
+  await until(() => mock.subs.has('com.webos.service.ime/registerRemoteKeyboard'));
+  const opened = new Promise((r) => tv.once('keyboard', r));
+  mock.keyboard(true);
+  assert.deepEqual(await opened, { open: true, contentType: 'text', hidden: false });
+  assert.equal(tv.state.keyboard.open, true);
+  await tv.insertText('The Matr');
+  await tv.insertText('ix!');
+  await tv.deleteCharacters(1);
+  await tv.sendEnter();
+  assert.equal(mock.state.text, 'The Matrix');
+  const ins = mock.requests.find((r) => r.uri === 'com.webos.service.ime/insertText');
+  assert.equal(ins.payload.replace, false, 'replace is a boolean');
+  mock.keyboard(false);
+  await until(() => tv.state.keyboard.open === false);
+});
+
+test('TV going away flips state to off and it reconnects when back', async () => {
+  tv = client();
+  tv.start();
+  await until(() => tv.state.connection === 'connected');
+  await tv.powerOff();
+  await until(() => tv.state.connection !== 'connected');
+  assert.equal(tv.state.power, 'off');
+  await until(() => tv.state.connection === 'connected', 3000); // mock accepts again
+});
+
+test('power on sends Wake-on-LAN magic packets to the known MAC', async () => {
+  const rx = dgram.createSocket('udp4');
+  await new Promise((r) => rx.bind(0, '127.0.0.1', r));
+  const port = rx.address().port;
+  const got = [];
+  rx.on('message', (m) => got.push(m));
+  await wake('A8-23-FE-01-02-03', { broadcast: '127.0.0.1', port, rounds: 2, intervalMs: 5 });
+  await until(() => got.length >= 2);
+  rx.close();
+  assert.deepEqual(got[0], magicPacket('a8:23:fe:01:02:03'));
+  assert.equal(got[0].length, 102);
+  assert.equal(normalizeMac('nonsense'), null);
+
+  tv = client();
+  tv.state.mac = null;
+  await assert.rejects(tv.powerOn(), /MAC unknown/);
+});
+
+test('search: YouTube via launch params, Netflix via key macro, others via SEARCH key', async () => {
+  tv = client();
+  tv.start();
+  await until(() => tv.state.connection === 'connected');
+  await until(() => tv.appTitles.size > 0);
+  const yt = await runSearch(tv, { appId: 'youtube.leanback.v4', query: 'lofi' });
+  assert.equal(yt.kind, 'launch');
+  const launch = mock.requests.filter((r) => r.uri === 'system.launcher/launch').at(-1);
+  assert.deepEqual(launch.payload, { id: 'youtube.leanback.v4', params: { contentTarget: { intent: 'SearchContent', intentParam: 'lofi' } } });
+
+  mock.pointerFrames.length = 0;
+  const nf = await runSearch(tv, { appId: 'netflix', sleep: async () => {} });
+  assert.equal(nf.kind, 'macro');
+  assert.equal(nf.status, 'experimental');
+  await until(() => mock.pointerFrames.at(-1) === 'type:button\nname:ENTER\n\n');
+  assert.equal(mock.requests.filter((r) => r.uri === 'system.launcher/launch').at(-1).payload.id, 'netflix');
+
+  const other = await runSearch(tv, { appId: 'com.example.app' });
+  assert.equal(other.kind, 'global');
+  await until(() => mock.pointerFrames.at(-1) === 'type:button\nname:SEARCH\n\n');
+});
+
+test('mini TV: capture loop fetches frames; tap maps to corner reset + moves + click', async () => {
+  tv = client();
+  tv.start();
+  await until(() => tv.state.connection === 'connected');
+  const cap = new Capture(tv, { intervalMs: 50, log: quiet });
+  const frame = new Promise((r) => cap.once('frame', r));
+  cap.watch('a');
+  const f = await frame;
+  cap.unwatch('a');
+  assert.equal(f.seq, 1);
+  assert.equal(cap.supported, true);
+  assert.deepEqual([...cap.frame.buf], [0xff, 0xd8, 0xff, 0xd9]);
+
+  mock.pointerFrames.length = 0;
+  await tv.tapAt(0.5, 0.25, { width: 100, height: 100, step: 10 });
+  await until(() => mock.pointerFrames.at(-1) === 'type:click\n\n');
+  const moves = mock.pointerFrames.filter((x) => x.startsWith('type:move')).map((x) => x.match(/dx:(-?\d+)\ndy:(-?\d+)/).slice(1).map(Number));
+  const reset = moves.filter(([dx, dy]) => dx < 0 && dy < 0);
+  assert.ok(reset.length >= 20, 'parks the pointer in the corner first');
+  const fwd = moves.filter(([dx, dy]) => dx >= 0 && dy >= 0);
+  assert.deepEqual(fwd.reduce(([a, b], [x, y]) => [a + x, b + y], [0, 0]), [50, 25]);
+  assert.ok(fwd.every(([dx, dy]) => dx <= 10 && dy <= 10), 'small steps');
+});
+
+test('capture marks itself unsupported when the TV refuses', async () => {
+  const fakeTv = { connected: true, screenshot: async () => Promise.reject(new Error('404 no such service')) };
+  const cap = new Capture(fakeTv, { intervalMs: 20, log: quiet });
+  const err = new Promise((r) => cap.once('error-state', r));
+  cap.watch('x');
+  const e = await err;
+  cap.unwatch('x');
+  assert.equal(e.supported, false);
+  assert.match(e.error, /404/);
+});
