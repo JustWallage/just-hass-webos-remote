@@ -12,7 +12,8 @@ on any webOS TV from 2018 onwards.
 
 One screen, made for the thumb. At the top are Power, then Home / Keyboard / Mute / More, your
 favourite apps (with *All apps* first), and the Buttons / Touchpad / Mini TV tabs. Below those is the big
-D-pad (or the touchpad, or the mini TV). Under that are Back plus the volume slider, and at the very
+D-pad (or the touchpad, or the mini TV). Tap the D-pad's arrows and OK, or hold a finger on it and drag
+it like a joystick to keep pressing arrows. Under that are Back plus the volume slider, and at the very
 bottom is the now-playing card with play/pause (full width). *More* has every other Magic Remote key,
 the inputs, screen off, the Home Assistant shortcuts and the theme. The theme turns dark automatically
 when Home Assistant's movie mode is on. When the TV is off, the whole screen is one power button.
@@ -23,6 +24,7 @@ when Home Assistant's movie mode is on. When the TV is off, the whole screen is 
 |---|---|---|
 | Pairing | SSAP `register` with a one-time prompt on the TV. The client key is kept in `/data/state.json`. Tries `wss://:3001` (self-signed) first, then falls back to `ws://:3000` and remembers which one worked. | tested (mock) |
 | Every Magic Remote key | Pointer input socket (`type:button`): arrows/OK/back/home/exit, volume, channel, 0-9, colour keys, play/pause/stop/rew/ff/record, settings (`MENU`), quick settings (`QMENU`), info, guide, list, recent, `SCREEN_REMOTE` (the "…" key), search, subtitles/audio/teletext, zoom, aspect, power. Full list: `GET /api/buttons`. | tested (mock) |
+| D-pad joystick | Tap = one key; hold an arrow still = repeat. Hold anywhere on the D-pad and drag past 24px: the dominant axis picks the arrow, one press goes out at once, then it repeats while held (every 350ms just past the threshold, down to 100ms at full deflection). Changing direction switches, back to the middle pauses, release stops; a drag never sends OK. A knob follows the finger, the active arrow lights up, 10ms vibration per press where the phone supports it. | tested (Playwright mouse + touch) |
 | Touchpad | Relative pointer `move` (also drag), `click` and `scroll` | tested (mock) |
 | Keyboard | Subscribes to `com.webos.service.ime/registerRemoteKeyboard`. When the TV focuses a text field, the UI gets `keyboard.open` and raises the phone keyboard. A hidden input takes the typing (only the phone keyboard shows) and a small bar at the top shows the text; the layout height is fixed (`interactive-widget=overlays-content` + a height measured without the keyboard), so opening/closing never resizes it. Back while typing only closes the keyboard. Typing uses `insertText` / `deleteCharacters` / `sendEnterKey`. | tested (mock + Chromium); Android keyboard needs a real-phone test |
 | Live status | Pushed over the websocket: connection (connecting/pairing/connected), power (on/screen_off/off), foreground app and its name, volume/mute/sound output, play state, live TV channel and programme | tested (mock) |

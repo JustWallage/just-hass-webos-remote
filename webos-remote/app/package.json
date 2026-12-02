@@ -1,6 +1,6 @@
 {
   "name": "webos-remote",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Phone remote for LG webOS TVs: SSAP relay + PWA, packaged as a Home Assistant add-on",
   "type": "module",
