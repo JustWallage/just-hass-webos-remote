@@ -46,7 +46,7 @@ before(async () => {
     fetchImpl: fakeFetch,
     log: quiet,
   });
-  const config = { ...DEFAULTS, mini_tv: true, favorites: ['netflix', 'YouTube', 'com.missing.app'] };
+  const config = { ...DEFAULTS, favorites: ['netflix', 'YouTube', 'com.missing.app'] };
   const capture = new Capture(tv, { intervalMs: 50, log: quiet });
   srv = createServer({ tv, config, capture, ha, log: quiet, publicDir: pub });
   await new Promise((r) => srv.server.listen(0, '127.0.0.1', r));

@@ -9,7 +9,7 @@ import { TvClient } from '../src/tv.js';
 import { Store } from '../src/store.js';
 import { runSearch } from '../src/search.js';
 import { Capture } from '../src/capture.js';
-import { magicPacket, normalizeMac, wake } from '../src/wol.js';
+import { magicPacket, normalizeMac, subnetBroadcast, wake, wakeTargets } from '../src/wol.js';
 
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };
 const until = async (fn, ms = 2000) => {
@@ -195,16 +195,65 @@ test('power on sends Wake-on-LAN magic packets to the known MAC', async () => {
   const port = rx.address().port;
   const got = [];
   rx.on('message', (m) => got.push(m));
-  await wake('A8-23-FE-01-02-03', { broadcast: '127.0.0.1', port, rounds: 2, intervalMs: 5 });
-  await until(() => got.length >= 2);
+  const res = await wake(['A8-23-FE-01-02-03', 'a8:23:fe:01:02:04'], { broadcast: '127.0.0.1', ports: [port], interfaces: {}, rounds: 2, intervalMs: 5 });
+  await until(() => got.length >= 4);
   rx.close();
   assert.deepEqual(got[0], magicPacket('a8:23:fe:01:02:03'));
+  assert.deepEqual(got[1], magicPacket('a8:23:fe:01:02:04'));
   assert.equal(got[0].length, 102);
+  assert.equal(res.sent, 4);
   assert.equal(normalizeMac('nonsense'), null);
+
+  // targets: the configured broadcast + each LAN interface's subnet broadcast + the TV itself
+  assert.equal(subnetBroadcast('192.168.1.20', '255.255.255.0'), '192.168.1.255');
+  assert.equal(subnetBroadcast('10.0.5.3', '255.255.0.0'), '10.0.255.255');
+  const ifs = {
+    lo: [{ family: 'IPv4', address: '127.0.0.1', netmask: '255.0.0.0', internal: true }],
+    end0: [
+      { family: 'IPv4', address: '192.168.1.20', netmask: '255.255.255.0', internal: false },
+      { family: 'IPv6', address: 'fe80::1', netmask: 'ffff::', internal: false },
+    ],
+  };
+  assert.deepEqual(wakeTargets({ host: '192.168.1.50', interfaces: ifs }), ['255.255.255.255', '192.168.1.255', '192.168.1.50']);
 
   tv = client();
   tv.state.mac = null;
   await assert.rejects(tv.powerOn(), /MAC unknown/);
+});
+
+test('power on: MAC of the interface the TV uses, all known MACs woken, reconnect', async () => {
+  mock.connInfo = {
+    wiredInfo: { state: 'disconnected', macAddress: 'a8:23:fe:01:02:03' },
+    wifiInfo: { state: 'connected', ipAddress: '127.0.0.1', macAddress: 'a8:23:fe:01:02:04' },
+  };
+  try {
+    const calls = [];
+    const wakeFake = async (macs, opts) => {
+      calls.push({ macs, opts });
+      return { macs, targets: [opts.broadcast], ports: [9, 7], rounds: 5, sent: 10, errors: [] };
+    };
+    tv = client({ wake: wakeFake });
+    tv.start();
+    await until(() => tv.state.macSource === 'wifi');
+    assert.equal(tv.state.mac, 'a8:23:fe:01:02:04', 'Wi-Fi MAC: the TV is on Wi-Fi');
+    tv.closeSockets();
+    tv.state.connection = 'disconnected';
+    tv.state.power = 'off';
+    const r = await tv.powerOn();
+    assert.equal(r.method, 'wol');
+    assert.deepEqual(calls[0].macs, ['a8:23:fe:01:02:04', 'a8:23:fe:01:02:03'], 'active MAC first, the other one too');
+    assert.equal(calls[0].opts.host, '127.0.0.1');
+  } finally {
+    mock.connInfo = null;
+  }
+});
+
+test('power on: tv_mac option wins over detection', async () => {
+  tv = client({ mac: 'AA-BB-CC-DD-EE-FF' });
+  tv.start();
+  await until(() => tv.state.tv);
+  assert.equal(tv.state.mac, 'aa:bb:cc:dd:ee:ff');
+  assert.equal(tv.state.macSource, 'option');
 });
 
 test('play/pause toggles from our own last command when the app reports no state (Spotify)', async () => {

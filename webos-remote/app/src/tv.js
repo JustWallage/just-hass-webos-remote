@@ -69,7 +69,9 @@ function initialState() {
     soundOutput: null,
     keyboard: { open: false, contentType: null, hidden: false },
     tv: null, // { model, sw }
-    mac: null,
+    mac: null, // MAC Wake-on-LAN uses (shown in More > This TV)
+    macSource: null, // option | wired | wifi | saved
+    ip: null,
   };
 }
 
@@ -90,6 +92,7 @@ export class TvClient extends EventEmitter {
     requestTimeoutMs = 6000,
     pairingTimeoutMs = 90000,
     broadcast = '255.255.255.255',
+    wake: wakeImpl = wake,
     log = defaultLog,
   }) {
     super();
@@ -104,10 +107,15 @@ export class TvClient extends EventEmitter {
     this.requestTimeoutMs = requestTimeoutMs;
     this.pairingTimeoutMs = pairingTimeoutMs;
     this.broadcast = broadcast;
+    this.wake = wakeImpl;
     this.log = log;
 
     this.state = initialState();
     this.state.mac = this.configMac || normalizeMac(store?.get('mac') || '') || null;
+    this.state.macSource = this.configMac ? 'option' : this.state.mac ? 'saved' : null;
+    // every MAC the TV reported (wired + Wi-Fi): power on wakes all of them, so it also works
+    // after the TV moves between cable and Wi-Fi
+    this.knownMacs = new Set([this.state.mac, ...(store?.get('macs') || []).map(normalizeMac)].filter(Boolean));
     this.apps = [];
     this.appTitles = new Map();
     this.inputs = [];
@@ -433,14 +441,32 @@ export class TvClient extends EventEmitter {
       this.request(EP.swInfo).catch(() => ({})),
       this.request(EP.connectionInfo).catch(() => ({})),
     ]);
-    const mac =
-      this.configMac ||
-      normalizeMac(conn?.wiredInfo?.macAddress || '') ||
-      normalizeMac(conn?.wifiInfo?.macAddress || '') ||
-      this.state.mac;
+    // The MAC of the interface the TV is actually connected on (its ip = the address we talk to, or
+    // state 'connected'); a wired MAC alone doesn't wake a TV that is on Wi-Fi.
+    const nics = [
+      ['wired', conn?.wiredInfo],
+      ['wifi', conn?.wifiInfo],
+    ].map(([kind, i]) => ({ kind, mac: normalizeMac(i?.macAddress || ''), ip: i?.ipAddress || null, up: /^connected$/i.test(i?.state || '') }))
+      .filter((n) => n.mac);
+    const active = nics.find((n) => n.ip && n.ip === this.host) || nics.find((n) => n.up) || nics[0];
+    for (const n of nics) this.knownMacs.add(n.mac);
+    let mac = this.state.mac;
+    let macSource = this.state.macSource;
+    if (this.configMac) [mac, macSource] = [this.configMac, 'option'];
+    else if (active) [mac, macSource] = [active.mac, active.kind];
     if (mac && !this.configMac) this.store?.set('mac', mac);
+    if (nics.length) this.store?.set('macs', [...this.knownMacs]);
+    if (mac && (mac !== this.state.mac || macSource !== this.state.macSource)) {
+      const others = [...this.knownMacs].filter((m) => m !== mac);
+      this.log.info(
+        `TV MAC for Wake-on-LAN: ${mac} (${macSource === 'option' ? 'from the tv_mac option' : `detected, ${macSource === 'wifi' ? 'Wi-Fi' : 'wired'}`})` +
+          (others.length ? `; also waking ${others.join(', ')}` : ''),
+      );
+    }
     this.patch({
       mac,
+      macSource,
+      ip: active?.ip || this.host || null,
       tv: { model: sys.modelName || sw.model_name || null, sw: sw.major_ver ? `${sw.major_ver}.${sw.minor_ver}` : null },
     });
   }
@@ -728,10 +754,16 @@ export class TvClient extends EventEmitter {
       return { method: 'screen_on' };
     }
     const mac = this.state.mac;
-    if (!mac) throw new Error('TV MAC unknown: set tv_mac in the add-on options (or connect once while the TV is on)');
-    await wake(mac, { broadcast: this.broadcast, host: this.host });
-    this.reconnectSoon();
-    return { method: 'wol', mac };
+    if (!mac) throw new Error('TV MAC unknown: set tv_mac in the app options (or connect once while the TV is on)');
+    const macs = [mac, ...[...this.knownMacs].filter((m) => m !== mac)];
+    const sent = await this.wake(macs, { broadcast: this.broadcast, host: this.host });
+    this.log.info(
+      `power on: Wake-on-LAN for ${sent.macs.join(' + ')} sent to ${sent.targets.join(', ')} (ports ${sent.ports.join('/')}, ${sent.rounds}x)` +
+        (sent.errors.length ? `; send errors: ${sent.errors.join('; ')}` : '') +
+        '. No reaction? On the TV turn on "TV On With Mobile" > "Turn on via Wi-Fi" (needed even when wired).',
+    );
+    this.reconnectSoon(60000);
+    return { method: 'wol', mac, macs: sent.macs, targets: sent.targets };
   }
 
   screenshot() {

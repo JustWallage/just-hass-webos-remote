@@ -47,7 +47,7 @@ const ok = (cond, msg) => {
     json: async () => (url.includes('/states/') ? { state: haStates[decodeURIComponent(url.split('/states/')[1])] ?? 'off' } : []),
   });
   const ha = new HomeAssistant({ shortcuts: [{ name: 'Cinema lights', entity_id: 'scene.cinema' }], supervisorToken: 'x', fetchImpl: fakeFetch, log: quiet });
-  const config = { ...DEFAULTS, mini_tv: true, theme_poll_ms: 200 };
+  const config = { ...DEFAULTS, theme_poll_ms: 200 };
   const capture = new Capture(tv, { intervalMs: 300, log: quiet });
   const srv = createServer({ tv, config, capture, ha, log: quiet });
   await new Promise((r) => srv.server.listen(0, '127.0.0.1', r));
@@ -95,7 +95,10 @@ const ok = (cond, msg) => {
           docScroll: document.scrollingElement.scrollHeight - innerHeight,
           mainScroll: m.scrollHeight - m.clientHeight,
           hScroll: document.scrollingElement.scrollWidth - innerWidth,
-          left: { plant: r('.hd .plant').left, cluster: circ[0].left, apps: apps[0].left, seg: r('#tabs').left, back: r('.c1 .wide').left, search: r('[data-act="search"]').left },
+          left: { plant: r('.hd .plant').left, cluster: circ[0].left, apps: apps[0].left, seg: r('#tabs').left, back: r('.c1 .wide').left, np: r('#np').left },
+          npInner: [...document.querySelectorAll('#np > *')].filter((e) => e.getBoundingClientRect().width > 0)[0].getBoundingClientRect().left - r('#np').left,
+          tabs: [...document.querySelectorAll('#tabs button')].map((b) => ({ arg: b.dataset.arg, visible: b.getBoundingClientRect().width > 0, w: Math.round(b.getBoundingClientRect().width) })),
+          searchBtn: !!document.querySelector('[data-act="search"]'),
           right: { pow: r('.pow').right, cluster: circ[circ.length - 1].right, apps: apps[apps.length - 1].right, seg: r('#tabs').right, vol: r('#vol').right, np: r('#np').right },
           dpad: r('#dpad').width,
           appsOverflow: document.querySelector('#apps').scrollWidth - document.querySelector('#apps').clientWidth,
@@ -105,6 +108,11 @@ const ok = (cond, msg) => {
       const L = lay.shell.left + 16;
       const R = lay.shell.right - 16;
       ok(Object.values(lay.left).every((x) => Math.abs(x - L) < 1), `left edges at ${L}: ${JSON.stringify(lay.left)}`);
+      ok(Math.abs(lay.npInner - 16) < 1, `now-playing content 16px from the card edge (${lay.npInner})`);
+      ok(lay.tabs.map((t) => t.arg).join() === 'buttons,touch,mini' && lay.tabs.every((t) => t.visible), `three tabs incl. Mini TV with default options: ${JSON.stringify(lay.tabs)}`);
+      ok(new Set(lay.tabs.map((t) => t.w)).size === 1, 'tabs equally wide');
+      ok(!lay.searchBtn, 'no Search button (now-playing card takes the row)');
+      ok(Math.abs(lay.right.np - (lay.shell.right - 16)) < 1, 'now-playing card reaches the right edge');
       ok(Object.values(lay.right).every((x) => Math.abs(x - R) < 1), `right edges at ${R}: ${JSON.stringify(lay.right)}`);
       ok(lay.shell.left === 0 && lay.shell.right === w, `fills the full width (shell ${lay.shell.left}-${lay.shell.right}, scale ${lay.scale})`);
       ok(lay.appsOverflow <= 0, `app row fits (${lay.appsOverflow})`);
@@ -151,6 +159,31 @@ const ok = (cond, msg) => {
       await page.keyboard.type('abc');
       await until(() => mock.state.text === 'abc', 'typed abc');
       ok((await page.textContent('#kbo-text')) === 'abc', 'top bar shows what is typed');
+      const kbGeo = () =>
+        page.evaluate(() => {
+          const b = document.querySelector('#kbo-text');
+          const box = b.getBoundingClientRect();
+          const rg = document.createRange();
+          const t = b.firstChild;
+          rg.setStart(t, 0);
+          rg.setEnd(t, 1);
+          const first = rg.getBoundingClientRect();
+          rg.setStart(t, t.length - 1);
+          rg.setEnd(t, t.length);
+          const last = rg.getBoundingClientRect();
+          return { boxL: box.left, boxR: box.right, firstL: first.left, lastL: last.left, lastR: last.right, sl: b.scrollLeft, ovf: b.classList.contains('ovf') };
+        });
+      const k1 = await kbGeo();
+      ok(Math.abs(k1.firstL - k1.boxL) < 1 && k1.sl === 0 && !k1.ovf, `typed text left-aligned where the placeholder was (${JSON.stringify(k1)})`);
+      const longer = ' and a much longer sentence that cannot fit in the bar';
+      await page.keyboard.type(longer);
+      await until(() => mock.state.text.endsWith('the bar'), 'typed long text');
+      const k2 = await kbGeo();
+      ok(k2.ovf && k2.sl > 0 && k2.lastR <= k2.boxR + 1 && k2.lastL >= k2.boxL, `long text keeps its end visible (${JSON.stringify(k2)})`);
+      for (let i = 0; i < longer.length; i++) await page.keyboard.press('Backspace');
+      await until(() => mock.state.text === 'abc', 'deleted back to abc');
+      const k3 = await kbGeo();
+      ok(Math.abs(k3.firstL - k3.boxL) < 1 && k3.sl === 0 && !k3.ovf, 'short again: back on the left edge');
       const tvPresses = mock.pointerFrames.length;
       await page.goBack(); // Android back / back gesture
       await page.waitForSelector('#kbo', { state: 'hidden' });
@@ -211,6 +244,8 @@ const ok = (cond, msg) => {
       ok(await page.isVisible('#mini'), 'mini TV tab');
       await until(() => reqs('tv/executeOneShot') > shotBefore, 'capture started');
       await page.waitForSelector('#mini-msg:not([hidden])');
+      ok(/Getting the picture|black/.test(await page.textContent('#mini-msg')), 'mini TV says something while the first frame loads');
+      await page.waitForFunction(() => /black/.test(document.querySelector('#mini-msg').textContent)).catch(() => {});
       ok(/black/.test(await page.textContent('#mini-msg')), `black picture explained: "${await page.textContent('#mini-msg')}"`);
       await page.click('#tabs [data-arg="buttons"]');
       await sleep(400);
@@ -224,8 +259,7 @@ const ok = (cond, msg) => {
       await until(() => mock.state.appId === 'netflix', 'netflix launched');
       await page.waitForSelector('.appb.cur[data-arg="netflix"]');
       ok((await page.textContent('#np-title')) === 'Netflix', 'now playing shows Netflix');
-      await page.click('[data-act="search"]');
-      await until(() => frames('LEFT') > b4.l, 'search macro pressed keys');
+      // a TV text field gets focus (e.g. the app's search box): the keyboard pops up by itself
       mock.keyboard(true);
       await page.waitForSelector('#kbo:not([hidden])');
       ok(true, 'keyboard bar opened by itself');
@@ -313,6 +347,7 @@ const ok = (cond, msg) => {
       const heads = await page.$$eval('#more-body h4', (hs) => hs.map((x) => x.textContent));
       ok(['Playback', 'Numbers', 'Channels and guide', 'Colour keys', 'TV', 'While watching', 'Inputs', 'Home Assistant', 'Theme'].every((x) => heads.includes(x)), `More sections: ${heads.join(', ')}`);
       ok(!(await page.$('#more-body [data-arg="POWER"]')), 'no power key in More');
+      ok(heads.includes('This TV') && /a8:23:fe:01:02:03 · detected/.test(await page.textContent('#more-body .info')), `This TV shows the Wake-on-LAN MAC: "${await page.textContent('#more-body .info')}"`);
       if (w === 390) await shot('more');
       await page.click('#more-body [data-arg="RED"]');
       await until(() => frames('RED') > 0, 'red');
@@ -362,6 +397,15 @@ const ok = (cond, msg) => {
       await page.waitForSelector('#off:not([hidden])', { timeout: 5000 });
       ok((await page.textContent('#off-h')) === 'TV is off' && (await page.isVisible('#bigpow')), 'off screen with big power button');
       await shot('off');
+      const wakes = [];
+      tv.wake = async (macs, opts) => {
+        wakes.push({ macs, opts });
+        return { macs, targets: ['255.255.255.255', '192.168.1.255', opts.host], ports: [9, 7], rounds: 5, sent: 30, errors: [] };
+      };
+      await page.click('#bigpow');
+      await page.waitForFunction(() => /Wake signal sent to a8:23:fe:01:02:03/.test(document.querySelector('#off-p').textContent));
+      ok((await page.textContent('#off-h')) === 'Turning on…' && wakes.length === 1 && wakes[0].macs[0] === 'a8:23:fe:01:02:03', `power on: "Turning on…" + WoL to the detected MAC (${JSON.stringify(wakes[0]?.macs)})`);
+      if (w === 412) await shot('turning-on');
       mock.offline = false;
       await page.waitForSelector('#main:not([hidden])', { timeout: 8000 });
       ok(true, 'remote returns when the TV is back');
