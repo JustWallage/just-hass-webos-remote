@@ -207,6 +207,42 @@ test('power on sends Wake-on-LAN magic packets to the known MAC', async () => {
   await assert.rejects(tv.powerOn(), /MAC unknown/);
 });
 
+test('play/pause toggles from our own last command when the app reports no state (Spotify)', async () => {
+  mock.silentMedia = true;
+  try {
+    tv = client();
+    tv.start();
+    await until(() => tv.state.connection === 'connected');
+    await tv.launch('spotify-beehive');
+    await until(() => tv.state.appId === 'spotify-beehive');
+    assert.equal(tv.state.playState, null);
+    await tv.playPause();
+    assert.equal(mock.requests.at(-1).uri, 'media.controls/pause');
+    assert.equal(tv.state.playState, 'paused');
+    assert.equal(tv.state.playStateAssumed, true);
+    await tv.playPause();
+    assert.equal(mock.requests.at(-1).uri, 'media.controls/play');
+    assert.equal(tv.state.playState, 'playing');
+    await tv.playPause();
+    assert.equal(mock.requests.at(-1).uri, 'media.controls/pause');
+    // next/previous: channel keys by default, seek only when asked
+    mock.pointerFrames.length = 0;
+    await tv.track('next');
+    await tv.track('prev');
+    await until(() => mock.pointerFrames.length >= 2);
+    assert.deepEqual(mock.pointerFrames.slice(0, 2), ['type:button\nname:CHANNELUP\n\n', 'type:button\nname:CHANNELDOWN\n\n']);
+    await tv.track('next', 'seek');
+    assert.equal(mock.requests.at(-1).uri, 'media.controls/fastForward');
+    // another app: assumption dropped
+    await tv.launch('netflix');
+    await until(() => tv.state.appId === 'netflix');
+    assert.equal(tv.state.playState, null);
+    assert.equal(tv.state.playStateAssumed, false);
+  } finally {
+    mock.silentMedia = false;
+  }
+});
+
 test('search: YouTube via launch params, Netflix via key macro, others via SEARCH key', async () => {
   tv = client();
   tv.start();
@@ -215,7 +251,9 @@ test('search: YouTube via launch params, Netflix via key macro, others via SEARC
   const yt = await runSearch(tv, { appId: 'youtube.leanback.v4', query: 'lofi' });
   assert.equal(yt.kind, 'launch');
   const launch = mock.requests.filter((r) => r.uri === 'system.launcher/launch').at(-1);
-  assert.deepEqual(launch.payload, { id: 'youtube.leanback.v4', params: { contentTarget: { intent: 'SearchContent', intentParam: 'lofi' } } });
+  assert.deepEqual(launch.payload, { id: 'youtube.leanback.v4', params: { contentTarget: 'https://www.youtube.com/tv#/search?q=lofi' } });
+  await runSearch(tv, { appId: 'youtube.leanback.v4' });
+  assert.equal(mock.requests.filter((r) => r.uri === 'system.launcher/launch').at(-1).payload.params.contentTarget, 'https://www.youtube.com/tv#/search');
 
   mock.pointerFrames.length = 0;
   const nf = await runSearch(tv, { appId: 'netflix', sleep: async () => {} });
@@ -223,6 +261,14 @@ test('search: YouTube via launch params, Netflix via key macro, others via SEARC
   assert.equal(nf.status, 'experimental');
   await until(() => mock.pointerFrames.at(-1) === 'type:button\nname:ENTER\n\n');
   assert.equal(mock.requests.filter((r) => r.uri === 'system.launcher/launch').at(-1).payload.id, 'netflix');
+  assert.ok(!mock.pointerFrames.includes('type:button\nname:BACK\n\n'), 'fresh launch: no BACK');
+  // Netflix already open (e.g. a title playing): leave the player with BACK before the menu keys
+  await until(() => tv.state.appId === 'netflix');
+  mock.pointerFrames.length = 0;
+  await runSearch(tv, { appId: 'netflix', sleep: async () => {} });
+  await until(() => mock.pointerFrames.at(-1) === 'type:button\nname:ENTER\n\n');
+  const names = mock.pointerFrames.map((f) => f.match(/name:(\w+)/)?.[1]);
+  assert.deepEqual(names.slice(0, 3), ['BACK', 'LEFT', 'LEFT']);
 
   const other = await runSearch(tv, { appId: 'com.example.app' });
   assert.equal(other.kind, 'global');

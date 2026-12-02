@@ -109,7 +109,9 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
       case 'media':
         return tv.media(c.action);
       case 'playPause':
-        return tv.media(tv.state.playState === 'playing' ? 'pause' : 'play');
+        return tv.playPause();
+      case 'track':
+        return tv.track(c.dir, config.track_skip || 'channel');
       case 'launch':
         if (typeof c.appId !== 'string' || !c.appId) throw new Error('appId required');
         return tv.launch(c.appId, { contentId: c.contentId, params: c.params });

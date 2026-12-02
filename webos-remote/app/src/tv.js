@@ -61,6 +61,7 @@ function initialState() {
     appTitle: null,
     appKind: null, // music | tv | app (music apps get skip buttons in the UI)
     playState: null, // playing | paused | null (webOS media pipeline state, not all apps expose it)
+    playStateAssumed: false, // true: the app never reported a state; playState is what our last play/pause did
     mediaTitle: null, // only live TV programme info so far (apps don't expose titles over SSAP)
     channel: null,
     volume: null,
@@ -501,7 +502,9 @@ export class TvClient extends EventEmitter {
     const changes = { appId, appTitle: title, appKind };
     if (appId !== this.state.appId) {
       changes.playState = null;
+      changes.playStateAssumed = false;
       changes.mediaTitle = null;
+      this.playReported = false;
     }
     this.patch(changes);
     if (appId === LIVE_TV) this.watchLiveTv();
@@ -512,7 +515,13 @@ export class TvClient extends EventEmitter {
     const mine = list.find((m) => m.appId === this.state.appId) || list[0];
     const raw = mine?.playState || null;
     const playState = raw === 'playing' ? 'playing' : raw === 'paused' ? 'paused' : null;
-    this.patch({ playState });
+    if (playState) {
+      this.playReported = true;
+      this.patch({ playState, playStateAssumed: false });
+    } else if (!this.state.playStateAssumed) {
+      // Apps like Spotify never report a state: keep the one our own play/pause set.
+      this.patch({ playState: null });
+    }
   }
 
   onVolume(p) {
@@ -664,10 +673,36 @@ export class TvClient extends EventEmitter {
     return this.request(EP.sendEnter);
   }
 
-  media(action) {
+  async media(action) {
     const uri = { play: EP.play, pause: EP.pause, stop: EP.stop, rewind: EP.rewind, fastForward: EP.fastForward }[action];
     if (!uri) throw new Error(`unknown media action: ${action}`);
-    return this.request(uri);
+    const res = await this.request(uri);
+    // The TV reports play state for its own media pipeline only. For apps that don't (Spotify),
+    // remember what we told it so the UI can show pause while playing and the toggle can pause.
+    const assumed = { play: 'playing', pause: 'paused', stop: 'paused' }[action];
+    if (assumed && !this.playReported) this.patch({ playState: assumed, playStateAssumed: true });
+    return res;
+  }
+
+  /**
+   * Play/pause as a real toggle: from the reported state, else from our last command. Unknown
+   * (nothing reported, nothing sent yet) counts as playing, so the first tap pauses: the button
+   * is mostly pressed to stop what is on.
+   */
+  playPause() {
+    return this.media(this.state.playState === 'paused' ? 'play' : 'pause');
+  }
+
+  /**
+   * Next/previous track. webOS has no next/previous SSAP call or key name: media.controls
+   * rewind/fastForward and the REWIND/FASTFORWARD keys seek inside the track. Mode 'channel'
+   * (default) sends CHANNELUP/CHANNELDOWN, which TV music apps map to next/previous; mode 'seek'
+   * is the old rewind/fast-forward behaviour.
+   */
+  track(dir, mode = 'channel') {
+    if (dir !== 'next' && dir !== 'prev') throw new Error(`unknown track direction: ${dir}`);
+    if (mode === 'seek') return this.media(dir === 'next' ? 'fastForward' : 'rewind');
+    return this.button(dir === 'next' ? 'CHANNELUP' : 'CHANNELDOWN');
   }
 
   toast(message) {

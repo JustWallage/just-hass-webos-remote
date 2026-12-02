@@ -118,6 +118,7 @@ export function createRemote() {
     volume: (action, value) => quiet({ type: 'volume', action, value }),
     playPause: () => quiet({ type: 'playPause' }),
     media: (action) => quiet({ type: 'media', action }),
+    track: (dir) => quiet({ type: 'track', dir }),
     power: (action) => quiet({ type: 'power', action }),
     search: (appId) => quiet({ type: 'search', appId }),
     ha: (entityId) => quiet({ type: 'ha', entityId }),
@@ -270,11 +271,11 @@ export function attachVolume(el, remote, { axis = 'x', max = 100, range = 50, sl
 }
 
 /**
- * Keyboard bridge: a hidden-ish <input> whose edits are diffed into insertText/deleteCharacters.
+ * Keyboard bridge: a hidden <input> whose edits are diffed into insertText/deleteCharacters.
  * Call `open()` when the TV raises its keyboard (must happen in/near a user gesture on iOS).
  * `onEnter` runs after Enter was sent (keyboard Enter key or `enter()`).
  */
-export function attachKeyboard(input, remote, { onEnter } = {}) {
+export function attachKeyboard(input, remote, { onEnter, onChange } = {}) {
   let last = '';
   const sync = () => {
     const v = input.value;
@@ -285,10 +286,12 @@ export function attachKeyboard(input, remote, { onEnter } = {}) {
     if (removed) remote.text('delete', { count: removed });
     if (added) remote.text('insert', { text: added });
     last = v;
+    onChange?.(v);
   };
   const enter = () => {
     remote.text('enter');
     input.value = last = '';
+    onChange?.('');
     onEnter?.();
   };
   input.addEventListener('input', sync);
@@ -303,7 +306,8 @@ export function attachKeyboard(input, remote, { onEnter } = {}) {
   return {
     open() {
       input.value = last = '';
-      input.focus();
+      onChange?.('');
+      input.focus({ preventScroll: true });
     },
     close() {
       input.blur();
