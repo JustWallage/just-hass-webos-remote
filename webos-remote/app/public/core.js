@@ -120,6 +120,8 @@ export function createRemote() {
     media: (action) => quiet({ type: 'media', action }),
     track: (dir) => quiet({ type: 'track', dir }),
     power: (action) => quiet({ type: 'power', action }),
+    /** Ask the add-on to look for the TV now (off screen); the answer comes as a state push. */
+    probe: () => quiet({ type: 'probe' }),
     search: (appId) => quiet({ type: 'search', appId }),
     ha: (entityId) => quiet({ type: 'ha', entityId }),
     capture: (on) => quiet({ type: 'capture', on }),
@@ -131,7 +133,8 @@ export function createRemote() {
       const s = store.state;
       if (store.server !== 'up') return 'server-down';
       if (s.connection === 'pairing') return 'pairing';
-      if (s.connection !== 'connected' || s.power === 'off') return 'off';
+      // 'on' only once the add-on has heard from the TV itself (connected + power confirmed)
+      if (s.connection !== 'connected' || (s.power !== 'on' && s.power !== 'screen_off')) return 'off';
       return 'on';
     },
 

@@ -106,6 +106,7 @@ export class MockTv extends EventEmitter {
         this.subs.set(uri, list);
       }
       const reply = this.answer(uri, msg.payload || {});
+      if (reply === undefined) return undefined;
       if (reply === null) return this.send(ws, { type: 'error', id: msg.id, error: `404 no such service or method: ${uri}` });
       this.send(ws, { type: 'response', id: msg.id, payload: { returnValue: true, ...reply } });
     });
@@ -195,6 +196,7 @@ export class MockTv extends EventEmitter {
         return {};
       case 'system/turnOff':
         setTimeout(() => this.dropAll(), 10);
+        if (this.silentTurnOff) return undefined; // the real TV often drops off before it answers
         return {};
       case 'tv/executeOneShot':
         return { imageUri: `http://${base}/resources/capture.jpg` };

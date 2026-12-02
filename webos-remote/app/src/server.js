@@ -127,7 +127,10 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
         if (c.action === 'on') return tv.powerOn();
         if (c.action === 'screenOff') return tv.screenOff();
         if (c.action === 'screenOn') return tv.screenOn();
-        return tv.connected && tv.state.power === 'on' ? tv.powerOff() : tv.powerOn();
+        return tv.alive && tv.state.power === 'on' ? tv.powerOff() : tv.powerOn();
+      case 'probe':
+        // a phone on the off screen asks whether the TV came on; the answer arrives as state
+        return tv.probe();
       case 'search':
         return runSearch(tv, { appId: c.appId, query: c.query });
       case 'tap':

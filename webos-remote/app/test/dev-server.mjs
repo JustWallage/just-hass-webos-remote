@@ -1,6 +1,6 @@
 // Dev setup without a TV: starts the mock TV and the add-on (mini TV on) on PORT (default 8765).
 // Type commands on stdin to poke the mock TV: kb (TV shows a text field), kb0 (field closed),
-// off (TV goes away) / on (back),, play, pause, app <id>.
+// off (TV goes away) / freeze (TV sleeps silently) / on (back), play, pause, app <id>.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,6 +26,10 @@ readline.createInterface({ input: process.stdin }).on('line', (l) => {
   else if (c === 'off') {
     tv.offline = true;
     tv.dropAll();
+  } else if (c === 'freeze') {
+    // like the real TV going to sleep: no FIN, it just stops answering (and refuses new connects)
+    tv.offline = true;
+    for (const ws of tv.wss.clients) ws._socket.pause();
   } else if (c === 'on') tv.offline = false;
   else if (c === 'play') tv.setPlay('playing');
   else if (c === 'pause') tv.setPlay('paused');

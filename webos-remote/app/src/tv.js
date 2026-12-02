@@ -1,4 +1,7 @@
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import net from 'node:net';
+import tls from 'node:tls';
 import WebSocket from 'ws';
 import { registrationMessage } from './ssap-manifest.js';
 import { isButton } from './buttons.js';
@@ -44,6 +47,23 @@ export const EP = {
 const LIVE_TV = 'com.webos.app.livetv';
 // Apps where previous/next track make sense; video apps only get play/pause in the UI.
 const MUSIC_APPS = [/spotify/i, /deezer/i, /tidal/i, /soundcloud/i, /music/i, /radio/i];
+
+/** MAC of an IPv4 neighbour from the host's ARP table (Linux), or null. */
+export function readArpMac(ip, file = '/proc/net/arp') {
+  try {
+    for (const line of fs.readFileSync(file, 'utf8').split('\n').slice(1)) {
+      const [addr, , flags, mac] = line.trim().split(/\s+/);
+      if (addr === ip && flags !== '0x0' && mac && mac !== '00:00:00:00:00:00') return normalizeMac(mac);
+    }
+  } catch {
+    /* no ARP table (not Linux) */
+  }
+  return null;
+}
+
+// webOS power states that mean the TV is (going) off. With Quick Start+ the CX reports
+// 'Active' + processing 'Request Suspend' on the way down, then 'Suspend' / 'Active Standby'.
+const OFF_STATE = /standby|suspend|power ?off/i;
 
 export class SsapError extends Error {
   constructor(message, payload) {
@@ -93,6 +113,10 @@ export class TvClient extends EventEmitter {
     pairingTimeoutMs = 90000,
     broadcast = '255.255.255.255',
     wake: wakeImpl = wake,
+    heartbeatMs = 2000, // ping the TV this often; one missed pong = gone
+    offHoldMs = 8000, // after power off, don't reconnect to the TV while it is shutting down
+    probeMinMs = 1000, // phones on the off screen may ask for a connect attempt at most this often
+    readArp = readArpMac,
     log = defaultLog,
   }) {
     super();
@@ -108,6 +132,10 @@ export class TvClient extends EventEmitter {
     this.pairingTimeoutMs = pairingTimeoutMs;
     this.broadcast = broadcast;
     this.wake = wakeImpl;
+    this.heartbeatMs = heartbeatMs;
+    this.offHoldMs = offHoldMs;
+    this.probeMinMs = probeMinMs;
+    this.readArp = readArp;
     this.log = log;
 
     this.state = initialState();
@@ -129,6 +157,12 @@ export class TvClient extends EventEmitter {
     this.running = false;
     this.timer = null;
     this.fastUntil = 0;
+    this.connecting = false;
+    this.heartbeat = null;
+    this.awaitingPong = false;
+    this.lastPong = 0;
+    this.offHoldUntil = 0;
+    this.lastProbe = 0;
     this.preferWss = store?.get('preferWss') ?? true;
     this.extendedManifest = store?.get('extendedManifest') ?? true;
   }
@@ -149,11 +183,14 @@ export class TvClient extends EventEmitter {
 
   async loop() {
     if (!this.running) return;
-    if (!this.ws && this.host) {
+    if (!this.ws && this.host && !this.connecting && Date.now() >= this.offHoldUntil) {
+      this.connecting = true;
       try {
         await this.connect();
       } catch (err) {
         this.log.debug(`connect to ${this.host} failed: ${err.message}`);
+      } finally {
+        this.connecting = false;
       }
     }
     if (!this.running) return;
@@ -165,9 +202,26 @@ export class TvClient extends EventEmitter {
   /** Reconnect quickly for a while (after Wake-on-LAN). */
   reconnectSoon(ms = 30000) {
     this.fastUntil = Date.now() + ms;
-    if (this.running && !this.ws) {
+    this.offHoldUntil = 0;
+    if (this.running && !this.ws && !this.connecting) {
       clearTimeout(this.timer);
       this.timer = setTimeout(() => this.loop(), 200);
+    }
+  }
+
+  /**
+   * A phone shows the off screen and asks whether the TV came on (it may have been switched on
+   * with the Magic Remote). Try to connect now, at most every probeMinMs. When connected, ping
+   * at once so a stale connection is found quickly.
+   */
+  probe() {
+    const now = Date.now();
+    if (now - this.lastProbe < this.probeMinMs) return;
+    this.lastProbe = now;
+    if (this.ws) return this.ping();
+    if (this.running && !this.connecting && now >= this.offHoldUntil) {
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.loop(), 0);
     }
   }
 
@@ -191,13 +245,32 @@ export class TvClient extends EventEmitter {
 
   // ---------- connection ----------
 
+  /**
+   * Our own TCP connection under the websocket (plain or TLS), so we can reset it: a plain close
+   * lets the OS keep retransmitting unsent key presses to a sleeping TV, and they all land at once
+   * when it wakes (the 'phantom presses').
+   */
+  static createConnection(opts) {
+    const raw = net.connect({ host: opts.host, port: Number(opts.port) });
+    raw.setNoDelay(true);
+    if (opts.protocol !== 'wss:' && !opts.secureContext && opts.defaultPort !== 443) return raw;
+    const sock = tls.connect({ socket: raw, rejectUnauthorized: false, servername: net.isIP(opts.host) ? undefined : opts.host });
+    sock.rawTcp = raw;
+    return sock;
+  }
+
   openSocket(url) {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(url, { rejectUnauthorized: false, handshakeTimeout: this.connectTimeoutMs });
+      const secure = url.startsWith('wss:');
+      const ws = new WebSocket(url, {
+        rejectUnauthorized: false,
+        handshakeTimeout: this.connectTimeoutMs,
+        createConnection: (opts) => TvClient.createConnection({ ...opts, protocol: secure ? 'wss:' : 'ws:' }),
+      });
       const fail = (err) => {
         ws.removeAllListeners();
         ws.on('error', () => {});
-        ws.terminate();
+        TvClient.kill(ws);
         reject(err);
       };
       ws.once('open', () => {
@@ -225,7 +298,9 @@ export class TvClient extends EventEmitter {
   }
 
   async connect() {
-    this.patch({ connection: 'connecting' });
+    // only on the first attempt: while the TV is off the loop polls it, and the phones shouldn't
+    // get a state change (connecting -> disconnected) on every poll
+    if (this.state.power === 'unknown') this.patch({ connection: 'connecting' });
     let ws;
     try {
       ws = await this.openMain();
@@ -245,9 +320,75 @@ export class TvClient extends EventEmitter {
       this.closeSockets();
       throw err;
     }
-    this.patch({ connection: 'connected', power: 'on', pairingError: null });
+    // Only call the TV on once it says so itself: a TV that is shutting down (or in Quick Start+
+    // standby) can still accept a connection for a moment.
+    const power = await this.request(EP.powerState, {}, { timeoutMs: 3000 }).catch((err) => ({ error: err.message }));
+    if (power.error === undefined && this.isOffState(power)) {
+      this.log.debug(`TV answered but is ${power.state}${power.processing ? ` (${power.processing})` : ''}: treating it as off`);
+      this.closeSockets();
+      throw new Error('TV is in standby');
+    }
+    if (power.error && !/404|no such service|not support/i.test(power.error)) {
+      this.closeSockets();
+      throw new Error(`TV did not answer: ${power.error}`);
+    }
+    this.startHeartbeat();
+    this.patch({ connection: 'connected', power: power.state && /screen off/i.test(power.state) ? 'screen_off' : 'on', pairingError: null });
     this.log.info(`connected to TV at ${this.host}`);
     this.afterConnect().catch((err) => this.log.warn(`setup after connect failed: ${err.message}`));
+  }
+
+  isOffState(p) {
+    return OFF_STATE.test(String(p?.state || '')) || /suspend|off/i.test(String(p?.processing || '').replace(/screen ?off/i, ''));
+  }
+
+  // ---------- liveness ----------
+
+  /** Ping the TV every heartbeatMs; no pong by the next tick = the TV is gone (asleep, no FIN). */
+  startHeartbeat() {
+    this.stopHeartbeat();
+    this.awaitingPong = false;
+    this.lastPong = Date.now();
+    const ws = this.ws;
+    ws.on('pong', () => {
+      if (ws !== this.ws) return;
+      this.awaitingPong = false;
+      this.lastPong = Date.now();
+    });
+    this.heartbeat = setInterval(() => this.ping(), this.heartbeatMs);
+    this.heartbeat.unref?.();
+  }
+
+  stopHeartbeat() {
+    clearInterval(this.heartbeat);
+    this.heartbeat = null;
+  }
+
+  ping() {
+    const ws = this.ws;
+    if (!ws) return;
+    if (this.awaitingPong) {
+      this.log.info('TV stopped answering (asleep or off): marking it off');
+      this.closeSockets();
+      return;
+    }
+    this.awaitingPong = true;
+    try {
+      ws.ping();
+    } catch {
+      this.closeSockets();
+    }
+  }
+
+  /** Connected and heard from recently: only then do key presses go out. */
+  get alive() {
+    return !!this.ws && this.ws.readyState === WebSocket.OPEN && Date.now() - this.lastPong < this.heartbeatMs + 1500;
+  }
+
+  assertAlive() {
+    if (this.alive) return;
+    if (this.ws) this.ping(); // check now instead of waiting for the next tick
+    throw new Error('TV not responding');
   }
 
   async register() {
@@ -358,6 +499,8 @@ export class TvClient extends EventEmitter {
 
   teardown() {
     this.ws = null;
+    this.stopHeartbeat();
+    this.awaitingPong = false;
     this.closePointer();
     for (const [, p] of this.pending) p.reject(new Error('connection closed'));
     this.pending.clear();
@@ -375,6 +518,17 @@ export class TvClient extends EventEmitter {
     const ws = this.ws;
     if (!ws) return;
     this.teardown();
+    TvClient.kill(ws);
+  }
+
+  /** Close a websocket and drop whatever the OS still holds for it (TCP reset). */
+  static kill(ws) {
+    const raw = ws?._socket?.rawTcp || ws?._socket;
+    try {
+      if (raw && typeof raw.resetAndDestroy === 'function' && !raw.destroyed) raw.resetAndDestroy();
+    } catch {
+      /* not a plain TCP socket */
+    }
     try {
       ws.terminate();
     } catch {
@@ -390,6 +544,10 @@ export class TvClient extends EventEmitter {
 
   request(uri, payload = {}, { timeoutMs = this.requestTimeoutMs } = {}) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error('TV not connected'));
+    if (this.heartbeat && !this.alive) {
+      this.ping();
+      return Promise.reject(new Error('TV not responding'));
+    }
     const id = `req_${this.nextId++}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -448,7 +606,14 @@ export class TvClient extends EventEmitter {
       ['wifi', conn?.wifiInfo],
     ].map(([kind, i]) => ({ kind, mac: normalizeMac(i?.macAddress || ''), ip: i?.ipAddress || null, up: /^connected$/i.test(i?.state || '') }))
       .filter((n) => n.mac);
-    const active = nics.find((n) => n.ip && n.ip === this.host) || nics.find((n) => n.up) || nics[0];
+    // Best evidence first: the MAC this host actually talks to (ARP), then the interface with our
+    // IP, then the one that says it is connected.
+    const arpMac = normalizeMac(this.readArp?.(this.host) || '') || null;
+    let active = (arpMac && nics.find((n) => n.mac === arpMac)) || nics.find((n) => n.ip && n.ip === this.host) || nics.find((n) => n.up) || nics[0];
+    if (arpMac && (!active || active.mac !== arpMac)) {
+      active = { kind: 'network', mac: arpMac, ip: this.host, up: true };
+      nics.push(active);
+    }
     for (const n of nics) this.knownMacs.add(n.mac);
     let mac = this.state.mac;
     let macSource = this.state.macSource;
@@ -459,7 +624,7 @@ export class TvClient extends EventEmitter {
     if (mac && (mac !== this.state.mac || macSource !== this.state.macSource)) {
       const others = [...this.knownMacs].filter((m) => m !== mac);
       this.log.info(
-        `TV MAC for Wake-on-LAN: ${mac} (${macSource === 'option' ? 'from the tv_mac option' : `detected, ${macSource === 'wifi' ? 'Wi-Fi' : 'wired'}`})` +
+        `TV MAC for Wake-on-LAN: ${mac} (${macSource === 'option' ? 'from the tv_mac option' : `detected, ${{ wifi: 'Wi-Fi', wired: 'wired', network: 'from the network' }[macSource] || macSource}`})` +
           (others.length ? `; also waking ${others.join(', ')}` : ''),
       );
     }
@@ -513,12 +678,15 @@ export class TvClient extends EventEmitter {
   // ---------- state handlers ----------
 
   onPowerState(p) {
-    const s = String(p.state || '');
-    let power = 'on';
-    if (/screen off/i.test(s)) power = 'screen_off';
-    else if (/standby|suspend|power off/i.test(s)) power = 'off';
-    if (p.processing && /off/i.test(p.processing)) power = 'off';
-    this.patch({ power });
+    if (this.isOffState(p)) {
+      // the TV is going to sleep: drop the connection now, so nothing is queued for it and the
+      // phones show the off screen; the reconnect loop sees when it is back
+      this.log.info(`TV is switching off (${p.state || ''}${p.processing ? `, ${p.processing}` : ''})`);
+      this.offHoldUntil = Date.now() + this.offHoldMs;
+      this.closeSockets();
+      return;
+    }
+    this.patch({ power: /screen off/i.test(String(p.state || '')) ? 'screen_off' : 'on' });
   }
 
   onForegroundApp(p) {
@@ -605,16 +773,13 @@ export class TvClient extends EventEmitter {
 
   closePointer() {
     if (this.pointer) {
-      try {
-        this.pointer.terminate();
-      } catch {
-        /* ignore */
-      }
+      TvClient.kill(this.pointer);
       this.pointer = null;
     }
   }
 
   async sendPointer(frame) {
+    this.assertAlive();
     const sock = await this.ensurePointer();
     sock.send(frame);
   }
@@ -654,6 +819,7 @@ export class TvClient extends EventEmitter {
       ty -= dy;
     }
     frames.push('type:click\n\n');
+    this.assertAlive();
     const sock = await this.ensurePointer();
     for (const f of frames) sock.send(f);
   }
@@ -743,13 +909,21 @@ export class TvClient extends EventEmitter {
     return this.request(EP.screenOn, { standbyMode: 'active' });
   }
 
+  /**
+   * Off, whatever the TV answers: it often drops off the network before it replies. Afterwards
+   * the reconnect loop waits offHoldMs so a TV that is still shutting down isn't seen as on.
+   */
   async powerOff() {
-    await this.request(EP.turnOff);
-    this.patch({ power: 'off' });
+    let error = null;
+    if (this.alive) await this.request(EP.turnOff, {}, { timeoutMs: 2500 }).catch((err) => (error = err));
+    this.offHoldUntil = Date.now() + this.offHoldMs;
+    this.closeSockets();
+    this.patch({ connection: 'disconnected', power: 'off', playState: null });
+    if (error) this.log.debug(`turnOff: ${error.message} (TV went away first; treated as off)`);
   }
 
   async powerOn() {
-    if (this.connected && this.state.power === 'screen_off') {
+    if (this.alive && this.state.power === 'screen_off') {
       await this.screenOn();
       return { method: 'screen_on' };
     }

@@ -33,6 +33,10 @@ function client(extra = {}) {
     reconnectMs: 50,
     fastReconnectMs: 20,
     connectTimeoutMs: 500,
+    heartbeatMs: 100,
+    offHoldMs: 150,
+    probeMinMs: 0,
+    readArp: () => null,
     log: quiet,
     ...extra,
   });
@@ -189,6 +193,75 @@ test('TV going away flips state to off and it reconnects when back', async () =>
   await until(() => tv.state.connection === 'connected', 3000); // mock accepts again
 });
 
+test('power off counts even when the TV never answers, and holds off reconnecting', async () => {
+  mock.silentTurnOff = true;
+  tv = client({ offHoldMs: 400, requestTimeoutMs: 300 });
+  tv.start();
+  await until(() => tv.state.connection === 'connected');
+  const t0 = Date.now();
+  await tv.powerOff();
+  assert.equal(tv.state.power, 'off');
+  assert.equal(tv.state.connection, 'disconnected');
+  await until(() => tv.state.connection === 'connected', 3000);
+  assert.ok(Date.now() - t0 >= 400, 'no reconnect while the TV is shutting down');
+});
+
+test('a TV that stops answering (asleep, no FIN) is marked off and presses are refused, not queued', async () => {
+  tv = client();
+  tv.start();
+  await until(() => tv.state.connection === 'connected' && tv.pointer);
+  mock.offline = true; // refuse reconnects
+  mock.main._socket.pause(); // TV frozen: no pongs, no replies
+  await until(() => tv.state.connection === 'disconnected', 1000);
+  assert.equal(tv.state.power, 'off');
+  await assert.rejects(tv.button('HOME'), /not (connected|responding)/);
+  const before = mock.pointerFrames.length;
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(mock.pointerFrames.length, before, 'nothing reached the TV later');
+});
+
+test('presses between the last pong and detection are refused', async () => {
+  tv = client({ heartbeatMs: 10000 });
+  tv.start();
+  await until(() => tv.state.connection === 'connected' && tv.pointer);
+  await tv.button('HOME');
+  tv.lastPong = Date.now() - 20000; // heard nothing for a long time
+  await assert.rejects(tv.button('HOME'), /not responding/);
+  await assert.rejects(tv.volumeUp(), /not responding/);
+});
+
+test('a TV in standby that still accepts connections stays off', async () => {
+  mock.state.power = 'Active Standby';
+  tv = client();
+  tv.start();
+  await new Promise((r) => setTimeout(r, 400));
+  assert.notEqual(tv.state.connection, 'connected');
+  assert.notEqual(tv.state.power, 'on');
+  mock.state.power = 'Active'; // switched on with the Magic Remote
+  await until(() => tv.state.connection === 'connected' && tv.state.power === 'on');
+});
+
+test('power state "Request Suspend" (Magic Remote off) drops the connection at once', async () => {
+  tv = client({ offHoldMs: 5000 });
+  tv.start();
+  await until(() => tv.state.connection === 'connected');
+  await until(() => mock.subs.has('com.webos.service.tvpower/power/getPowerState'));
+  mock.push('com.webos.service.tvpower/power/getPowerState', { state: 'Active', processing: 'Request Suspend' });
+  await until(() => tv.state.connection === 'disconnected');
+  assert.equal(tv.state.power, 'off');
+});
+
+test('probe from the off screen connects at once instead of waiting for the slow poll', async () => {
+  mock.offline = true;
+  tv = client({ reconnectMs: 60000 });
+  tv.start();
+  await new Promise((r) => setTimeout(r, 100));
+  assert.notEqual(tv.state.connection, 'connected');
+  mock.offline = false;
+  tv.probe();
+  await until(() => tv.state.connection === 'connected', 1000);
+});
+
 test('power on sends Wake-on-LAN magic packets to the known MAC', async () => {
   const rx = dgram.createSocket('udp4');
   await new Promise((r) => rx.bind(0, '127.0.0.1', r));
@@ -246,6 +319,14 @@ test('power on: MAC of the interface the TV uses, all known MACs woken, reconnec
   } finally {
     mock.connInfo = null;
   }
+});
+
+test('MAC from the ARP table wins over what the TV reports', async () => {
+  tv = client({ readArp: (ip) => (ip === '127.0.0.1' ? 'F8:B9:5A:21:4A:B4' : null) });
+  tv.start();
+  await until(() => tv.state.mac === 'f8:b9:5a:21:4a:b4');
+  assert.equal(tv.state.macSource, 'network');
+  assert.ok(tv.knownMacs.has('a8:23:fe:01:02:03'), 'reported MACs still woken too');
 });
 
 test('power on: tv_mac option wins over detection', async () => {

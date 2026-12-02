@@ -85,8 +85,30 @@ let waking = 0;
 // power on in progress: null | { phase: 'sending' | 'waiting' | 'failed' | 'error', mac, error }
 let wake = null;
 let wasOn = false;
+// Off screen: ask the add-on every PROBE_MS whether the TV came on (Magic Remote, wake signal).
+// The remote only comes back once the add-on has actually heard from the TV.
+const PROBE_MS = 2000;
+let probeTimer = 0;
+function setProbing(on) {
+  if (on && !probeTimer) {
+    remote.probe();
+    probeTimer = setInterval(() => document.visibilityState === 'visible' && remote.probe(), PROBE_MS);
+  } else if (!on && probeTimer) {
+    clearInterval(probeTimer);
+    probeTimer = 0;
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && probeTimer) remote.probe();
+});
+// Power off tapped: show the off screen at once; the add-on confirms within a few seconds. If the
+// TV is somehow still on after that, the remote comes back.
+let offTapped = 0;
 function renderMode() {
-  const m = !gotHello && S.server !== 'down' ? 'connecting' : remote.mode();
+  let m = !gotHello && S.server !== 'down' ? 'connecting' : remote.mode();
+  if (m === 'on' && offTapped && Date.now() - offTapped < 6000) m = 'off';
+  else if (m !== 'on') offTapped = 0;
+  setProbing(m === 'off');
   const on = m === 'on';
   $('#main').hidden = !on;
   $('#off').hidden = on;
@@ -110,7 +132,7 @@ function renderMode() {
       : wake.phase === 'waiting'
         ? ['Turning on…', `Wake signal sent to ${wake.mac}. Waiting for the TV to answer…`]
         : wake.phase === 'failed'
-          ? ["The TV didn't turn on", `Sent the wake signal to ${wake.mac}, but the TV didn't answer. ${WAKE_HINT} Tap to try again.`]
+          ? ["The TV hasn't answered yet", `Sent the wake signal to ${wake.mac}. Still watching for the TV. ${WAKE_HINT} Tap to send it again.`]
           : ["Couldn't send the wake signal", `${wake.error}. Tap to try again.`];
   $('#bigpow').classList.toggle('wait', m === 'off' && !!wake && (wake.phase === 'sending' || wake.phase === 'waiting'));
   const txt = {
@@ -874,7 +896,10 @@ document.addEventListener('click', (e) => {
       remote.button(arg);
       break;
     case 'power-off':
-      remote.power('off');
+      offTapped = Date.now();
+      wake = null;
+      remote.power('off').finally(() => setTimeout(renderMode, 6100));
+      renderMode();
       break;
     case 'power-on':
       powerOn();

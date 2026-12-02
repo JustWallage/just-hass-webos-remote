@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.6.0
+
+Fixes from the power test on the CX (TV on Wi-Fi, Quick Start+):
+
+- The remote notices when the TV is off. The TV goes to sleep without closing the connection, so
+  0.5.0 kept showing the remote (and its power button kept sending *off*). The add-on now pings
+  the TV every 2 seconds and marks it off after one missed answer, and it drops the connection as
+  soon as the TV reports it is going to standby (also when turned off with the Magic Remote).
+- No more delayed "phantom" presses. Presses sent to a sleeping TV used to wait in the network
+  stack and all fire when it woke. Now presses are refused while the TV doesn't answer, and a dead
+  connection is reset so nothing is left queued.
+- Power off always ends on the off screen: the phone switches at once, and the add-on counts it as
+  off even when the TV disappears before it answers. For 8 seconds after that it doesn't treat a
+  TV that is still shutting down as on.
+- Off screen: the phone asks the add-on every 2 seconds whether the TV came on (wake signal, Magic
+  Remote) and switches to the remote only once the TV has answered and reports itself on. A TV in
+  standby that still accepts a connection stays *off*. While waiting after *Turn on* it keeps
+  watching instead of giving up after 25 seconds.
+- Power on: the TV's MAC is read from the host's ARP table (the interface it really talks on), so
+  a TV on Wi-Fi gets its Wi-Fi MAC first; the MACs the TV reports are still woken too.
+
 ## 0.5.0
 
 - D-pad joystick: hold a finger anywhere on the D-pad and drag in a direction (more than about
