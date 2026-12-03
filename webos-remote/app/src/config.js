@@ -1,11 +1,15 @@
 import fs from 'node:fs';
 
+const OLD_DEFAULT_FAVORITES = ['netflix', 'youtube.leanback.v4', 'Videoland', 'NPO Start'];
+
 export const DEFAULTS = {
   tv_host: '',
   tv_mac: '',
   port: 8765,
   wol_broadcast: '255.255.255.255',
-  favorites: ['netflix', 'youtube.leanback.v4', 'Videoland', 'NPO Start'],
+  favorites: ['netflix', 'youtube.leanback.v4', 'Spotify', 'Videoland', 'NPO Start'],
+  // The phone's Home key opens this app (our own launcher); '' = the TV's stock home.
+  home_app: 'nl.just.home',
   mini_tv_interval_ms: 1000,
   pointer_scale: 1,
   track_skip: 'channel',
@@ -27,6 +31,8 @@ export function loadConfig({ optionsPath = process.env.OPTIONS_PATH || '/data/op
     opts = {};
   }
   const cfg = { ...DEFAULTS, ...opts };
+  // Installs keep the favourites saved at install time: move the untouched old default to the new one.
+  if (JSON.stringify(cfg.favorites) === JSON.stringify(OLD_DEFAULT_FAVORITES)) cfg.favorites = [...DEFAULTS.favorites];
   if (env.TV_HOST) cfg.tv_host = env.TV_HOST;
   if (env.TV_MAC) cfg.tv_mac = env.TV_MAC;
   if (env.PORT) cfg.port = Number(env.PORT);

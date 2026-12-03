@@ -10,7 +10,7 @@ import { Store } from '../src/store.js';
 import { Capture } from '../src/capture.js';
 import { HomeAssistant } from '../src/ha.js';
 import { createServer } from '../src/server.js';
-import { DEFAULTS } from '../src/config.js';
+import { DEFAULTS, loadConfig } from '../src/config.js';
 
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };
 const until = async (fn, ms = 2000) => {
@@ -23,7 +23,7 @@ const until = async (fn, ms = 2000) => {
   throw new Error('condition not met in time');
 };
 
-let mock, tv, srv, base, dir, haCalls;
+let mock, tv, srv, base, dir, haCalls, config;
 const haStates = { 'input_boolean.movie_mode': 'off' };
 
 before(async () => {
@@ -46,7 +46,7 @@ before(async () => {
     fetchImpl: fakeFetch,
     log: quiet,
   });
-  const config = { ...DEFAULTS, favorites: ['netflix', 'YouTube', 'com.missing.app'] };
+  config = { ...DEFAULTS, favorites: ['netflix', 'YouTube', 'com.missing.app'] };
   const capture = new Capture(tv, { intervalMs: 50, log: quiet });
   srv = createServer({ tv, config, capture, ha, log: quiet, publicDir: pub });
   await new Promise((r) => srv.server.listen(0, '127.0.0.1', r));
@@ -100,7 +100,13 @@ test('UI websocket: commands reach the TV and state changes are pushed live', as
   const ui = connectUi();
   await ui.open;
   assert.equal((await ui.call({ type: 'button', name: 'HOME' })).ok, true);
-  await until(() => mock.pointerFrames.includes('type:button\nname:HOME\n\n'));
+  await until(() => mock.pointerFrames.includes('type:button\nname:HOME\n\n')); // home_app not on the TV: stock Home
+  config.home_app = 'netflix'; // an installed app stands in for the launcher
+  mock.pointerFrames.length = 0;
+  assert.equal((await ui.call({ type: 'button', name: 'HOME' })).ok, true);
+  await until(() => ui.inbox.find((m) => m.type === 'state' && m.state.appId === 'netflix'));
+  assert.ok(!mock.pointerFrames.includes('type:button\nname:HOME\n\n'));
+  config.home_app = DEFAULTS.home_app;
   assert.equal((await ui.call({ type: 'launch', appId: 'netflix' })).ok, true);
   await until(() => ui.inbox.find((m) => m.type === 'state' && m.state.appId === 'netflix'));
   await ui.call({ type: 'playPause' }); // unknown state counts as playing: first tap pauses
@@ -178,4 +184,17 @@ test('theme follows Home Assistant movie mode (pushed as ambient)', async () => 
   const amb = await until(() => ui.inbox.find((m) => m.type === 'ambient' && m.movieMode === true));
   assert.equal(amb.movieMode, true);
   ui.ws.close();
+});
+
+test('config: the untouched old default favourites move to the new default (with Spotify)', () => {
+  const p = path.join(os.tmpdir(), `opts-${process.pid}.json`);
+  fs.writeFileSync(p, JSON.stringify({ favorites: ['netflix', 'youtube.leanback.v4', 'Videoland', 'NPO Start'] }));
+  assert.deepEqual(loadConfig({ optionsPath: p, env: {} }).favorites, DEFAULTS.favorites);
+  assert.ok(DEFAULTS.favorites.includes('Spotify'));
+  fs.writeFileSync(p, JSON.stringify({ favorites: ['netflix'], home_app: '' }));
+  const own = loadConfig({ optionsPath: p, env: {} });
+  assert.deepEqual(own.favorites, ['netflix']);
+  assert.equal(own.home_app, '');
+  assert.equal(loadConfig({ optionsPath: '/nonexistent', env: {} }).home_app, 'nl.just.home');
+  fs.rmSync(p);
 });

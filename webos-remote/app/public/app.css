@@ -156,7 +156,7 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
   display: grid; justify-items: center; gap: 5px; background: none !important; padding: 0;
   font-size: 13px; font-weight: 600; color: var(--pmut); flex: none; width: 100%; line-height: 1.1; text-align: center;
 }
-.apps .appb { width: min(calc(76px * var(--s)), calc((100% - 32px) / 5)); }
+.apps .appb { width: min(calc(76px * var(--s)), calc((100% - (var(--n, 5) - 1) * 8px) / var(--n, 5))); }
 .main .appb { font-size: calc(13px * var(--s)); gap: calc(5px * var(--s)); }
 .appb .nm { display: block; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .art {

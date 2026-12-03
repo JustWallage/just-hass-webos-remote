@@ -70,7 +70,8 @@ when Home Assistant's movie mode is on. When the TV is off, the whole screen is 
 | `tv_mac` | read from TV | MAC for Wake-on-LAN (`aa:bb:cc:dd:ee:ff`); only needed when the TV was never on while the add-on ran, or detection picks the wrong one |
 | `port` | 8765 | port the phone app is served on (host network) |
 | `wol_broadcast` | 255.255.255.255 | extra broadcast address; the subnet broadcasts of the host's interfaces are always added |
-| `favorites` | Netflix, YouTube, Videoland, NPO Start | app ids **or app titles** (Videoland's and NPO Start's ids aren't published) for the launcher row; everything else is under *All apps* |
+| `favorites` | Netflix, YouTube, Spotify, Videoland, NPO Start | app ids **or app titles** (Videoland's and NPO Start's ids aren't published) for the launcher row (up to five; apps not on the TV are skipped); everything else is under *All apps* |
+| `home_app` | `nl.just.home` | app the phone's **Home** button opens (our own launcher); empty = the TV's stock home. If the app isn't on the TV or won't start, Home falls back to the stock Home key |
 | `mini_tv_interval_ms` | 1000 | screenshot interval |
 | `track_skip` | channel | next/previous track: `channel` = CHANNELUP/CHANNELDOWN, `seek` = rewind/fast-forward |
 | `pointer_scale` | 1 | tap-to-click calibration for the mini TV (pointer acceleration differs per firmware) |

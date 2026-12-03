@@ -40,6 +40,20 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
       const hit = tv.apps.find((a) => a.id === f) || tv.apps.find((a) => (a.title || '').toLowerCase() === key);
       return hit ? hit.id : f;
     });
+  // Home opens our own launcher (home_app) when the TV has it; otherwise, or if launching fails, the stock Home key.
+  async function home() {
+    const id = config.home_app;
+    // listApps (appTitles) also has apps hidden from the launch bar; unknown list = just try.
+    const known = tv.apps?.length ? tv.apps.some((a) => a.id === id) || !!tv.appTitles?.has(id) : true;
+    if (id && known) {
+      try {
+        return await tv.launch(id);
+      } catch (e) {
+        log.warn?.(`home_app ${id} failed to launch (${e.message}); using the stock Home key`);
+      }
+    }
+    return tv.button('HOME');
+  }
   // Theme follows Home Assistant's movie mode (dark when on); polled because it's one entity.
   let movieMode = null;
   const themeEntity = config.theme_entity;
@@ -93,6 +107,7 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
     const c = cmd || {};
     switch (c.type) {
       case 'button':
+        if (c.name === 'HOME') return home();
         return tv.button(c.name);
       case 'move':
         return tv.move(Number(c.dx) || 0, Number(c.dy) || 0, !!c.drag);

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- The Home button opens our own home app (`nl.just.home`) instead of LG's home screen. New option
+  `home_app` (empty = LG's home again). If that app isn't on the TV or doesn't start, Home presses
+  the TV's own Home key as before. The now-playing card shows *Home screen* for it.
+- Spotify is on the app row. The row now fits up to five favourites next to *All apps*; installs
+  that still have the old default favourites get the new list automatically.
+
 ## 0.6.0
 
 Fixes from the power test on the CX (TV on Wi-Fi, Quick Start+):

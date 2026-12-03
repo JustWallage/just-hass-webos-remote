@@ -58,14 +58,15 @@ const art = (app) =>
 // A broken icon falls back to the initial tile underneath.
 document.addEventListener('error', (e) => e.target.tagName === 'IMG' && e.target.closest('.art') && e.target.remove(), true);
 
-const isHome = (id) => !id || /com\.webos\.app\.home|launcher/i.test(id);
+const isHome = (id) => !id || /com\.webos\.app\.(full)?home|launcher|^nl\.just\.home$/i.test(id);
 
 function renderApps() {
   const { favorites } = remote.orderedApps();
-  // One row that never scrolls: up to four favourites, All apps at the right end.
+  // One row that never scrolls: up to five favourites, All apps at the right end.
+  const shown = favorites.slice(0, 5);
+  $('#apps').style.setProperty('--n', Math.max(5, shown.length + 1));
   $('#apps').innerHTML =
-    favorites
-      .slice(0, 4)
+    shown
       .map((a) => `<button type="button" class="appb" data-act="app" data-arg="${esc(a.id)}">${art(a)}<span class="nm">${esc(a.title)}</span></button>`)
       .join('') +
     `<button type="button" class="appb" data-act="sheet" data-arg="apps"><span class="art all">${ic('grid')}</span><span class="nm">All apps</span></button>`;
