@@ -139,7 +139,18 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
 /* top zone */
 .hd { display: flex; align-items: center; gap: 10px; min-height: calc(52px * var(--s)); flex: none; }
 .hd .plant { width: calc(42px * var(--s)); height: calc(42px * var(--s)); color: var(--leaf); flex: none; }
-.hd-t { flex: 1; margin: 0; font-size: calc(21px * var(--s)); font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+.hd-t h1 { margin: 0; font-size: calc(21px * var(--s)); font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+.hd-t { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 3px; }
+.tvst {
+  display: inline-flex; align-items: center; gap: 6px; padding: 0; background: none; color: var(--pmut);
+  font-size: calc(12.5px * var(--s)); font-weight: 600; line-height: 1.2; text-align: left;
+}
+.tvst:disabled { opacity: 1; cursor: default; }
+.tvst-d { width: 8px; height: 8px; border-radius: 50%; flex: none; background: #8a8178; }
+.tvst[data-st='on'] .tvst-d { background: #5d9a4a; }
+.tvst[data-st='wait'] .tvst-d { background: #d9a23a; animation: pulse 1.4s ease-in-out infinite; }
+.tvst[data-st='bad'] .tvst-d { background: #c8443a; }
+.tvst[data-st='bad'] { color: var(--pink); }
 .pow {
   width: calc(56px * var(--s)); height: calc(56px * var(--s)); border-radius: 50%; background: var(--tile); display: grid;
   place-items: center; color: var(--pink); box-shadow: 0 0 0 1px var(--line2); padding: 0;

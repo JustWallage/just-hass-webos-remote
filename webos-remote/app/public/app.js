@@ -105,11 +105,35 @@ document.addEventListener('visibilitychange', () => {
 // Power off tapped: show the off screen at once; the add-on confirms within a few seconds. If the
 // TV is somehow still on after that, the remote comes back.
 let offTapped = 0;
+// Power on tapped: the TV needs ~5 s to boot and the add-on may need longer to hear from it, so the
+// remote shows after WAKE_SHOW_MS anyway (the status chip says the TV isn't confirmed yet). If the
+// TV still hasn't answered after WAKE_GIVEUP_MS, back to the off screen.
+const WAKE_SHOW_MS = 3000;
+const WAKE_GIVEUP_MS = 120000;
+let wakeAt = 0;
+let wakeTimers = [];
+function assumeOn() {
+  if (!wake || !wakeAt) return false;
+  const t = Date.now() - wakeAt;
+  return t >= WAKE_SHOW_MS && t < WAKE_GIVEUP_MS;
+}
+function endWake() {
+  clearTimeout(waking);
+  waking = 0;
+  wake = null;
+  wakeAt = 0;
+  wakeTimers.forEach(clearTimeout);
+  wakeTimers = [];
+}
 function renderMode() {
   let m = !gotHello && S.server !== 'down' ? 'connecting' : remote.mode();
   if (m === 'on' && offTapped && Date.now() - offTapped < 6000) m = 'off';
   else if (m !== 'on') offTapped = 0;
   setProbing(m === 'off');
+  if (wakeAt && Date.now() - wakeAt >= WAKE_GIVEUP_MS && m !== 'on') endWake();
+  const assumed = m === 'off' && assumeOn();
+  renderStatus(m, assumed);
+  if (assumed) m = 'on';
   const on = m === 'on';
   $('#main').hidden = !on;
   $('#off').hidden = on;
@@ -117,9 +141,7 @@ function renderMode() {
   if (on) {
     if (!wasOn) requestAnimationFrame(() => fit());
     wasOn = true;
-    clearTimeout(waking);
-    waking = 0;
-    wake = null;
+    if (!assumed) endWake();
     $('#bigpow').classList.remove('wait');
     return;
   }
@@ -148,11 +170,40 @@ function renderMode() {
   $('#bigpow').hidden = m === 'connecting';
 }
 
+/* Status chip under the title: what the add-on sees, so the remote can show before it's confirmed. */
+function renderStatus(m, assumed) {
+  const el = $('#tvst');
+  if (!el) return;
+  let st = 'off';
+  let txt = 'TV off · tap to turn on';
+  if (m === 'on') {
+    st = 'on';
+    txt = S.state.power === 'screen_off' ? 'TV on · screen off' : 'TV on';
+  } else if (assumed && (wake.phase === 'sending' || wake.phase === 'waiting')) {
+    st = 'wait';
+    txt = 'Turning on…';
+  } else if (assumed && wake.phase === 'failed') {
+    st = 'bad';
+    txt = 'TV not answering · tap to retry';
+  } else if (assumed && wake.phase === 'error') {
+    st = 'bad';
+    txt = 'Wake signal failed · tap to retry';
+  }
+  el.dataset.st = st;
+  el.disabled = st === 'on';
+  el.setAttribute('aria-label', txt);
+  $('.tvst-t', el).textContent = txt;
+}
+
 /* ---------- power on (Wake-on-LAN) ---------- */
 const WAKE_HINT = 'On the TV: All Settings > Connection > Mobile Connection Management > TV On With Mobile > Turn on via Wi-Fi must be on (also when the TV is on a cable).';
 function powerOn() {
   clearTimeout(waking);
   wake = { phase: 'sending' };
+  if (!wakeAt) {
+    wakeAt = Date.now();
+    wakeTimers = [setTimeout(renderMode, WAKE_SHOW_MS + 20), setTimeout(renderMode, WAKE_GIVEUP_MS + 20)];
+  }
   renderMode();
   remote
     .send({ type: 'power', action: 'on' })
@@ -898,7 +949,7 @@ document.addEventListener('click', (e) => {
       break;
     case 'power-off':
       offTapped = Date.now();
-      wake = null;
+      endWake();
       remote.power('off').finally(() => setTimeout(renderMode, 6100));
       renderMode();
       break;
@@ -966,7 +1017,7 @@ document.addEventListener('click', (e) => {
 /* ---------- store events ---------- */
 remote.on((store, what) => {
   if (what && typeof what === 'object' && what.error) {
-    toast(what.error);
+    toast(assumeOn() && remote.mode() !== 'on' ? 'The TV is still turning on. Try again in a moment.' : what.error);
     return;
   }
   switch (what) {

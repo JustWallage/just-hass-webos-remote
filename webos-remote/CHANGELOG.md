@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+
+- After *Turn on*, the remote shows after 3 seconds instead of waiting until the add-on has heard
+  from the TV (that could take up to a minute while the TV was already on). A small status chip
+  under the title says what the add-on sees: *TV on*, *Turning on…*, or *TV not answering · tap to
+  retry* (tap sends the wake signal again). A press the TV can't take yet says it is still turning
+  on. If the TV hasn't answered after 2 minutes, the phone goes back to the off screen.
+
 ## 0.7.0
 
 - The Home button opens our own home app (`nl.just.home`) instead of LG's home screen. New option

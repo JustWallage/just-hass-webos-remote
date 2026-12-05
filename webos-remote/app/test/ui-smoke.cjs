@@ -458,7 +458,12 @@ const ok = (cond, msg) => {
       await page.waitForFunction(() => /Wake signal sent to a8:23:fe:01:02:03/.test(document.querySelector('#off-p').textContent));
       ok((await page.textContent('#off-h')) === 'Turning on…' && wakes.length === 1 && wakes[0].macs[0] === 'a8:23:fe:01:02:03', `power on: "Turning on…" + WoL to the detected MAC (${JSON.stringify(wakes[0]?.macs)})`);
       if (w === 412) await shot('turning-on');
+      // after 3 s the remote shows anyway, with the status chip saying the TV isn't confirmed yet
+      await page.waitForSelector('#main:not([hidden])', { timeout: 5000 });
+      ok((await page.getAttribute('#tvst', 'data-st')) === 'wait' && (await page.textContent('#tvst')) === 'Turning on…', 'remote shows after 3 s while turning on (chip: Turning on…)');
+      if (w === 412) await shot('turning-on-remote');
       mock.offline = false;
+      await page.waitForFunction(() => document.querySelector('#tvst').dataset.st === 'on', null, { timeout: 8000 });
       await page.waitForSelector('#main:not([hidden])', { timeout: 8000 });
       ok(true, 'remote returns when the TV is back');
 
