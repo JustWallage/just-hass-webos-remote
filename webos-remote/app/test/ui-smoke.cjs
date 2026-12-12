@@ -99,7 +99,7 @@ const ok = (cond, msg) => {
           npInner: [...document.querySelectorAll('#np > *')].filter((e) => e.getBoundingClientRect().width > 0)[0].getBoundingClientRect().left - r('#np').left,
           tabs: [...document.querySelectorAll('#tabs button')].map((b) => ({ arg: b.dataset.arg, visible: b.getBoundingClientRect().width > 0, w: Math.round(b.getBoundingClientRect().width) })),
           searchBtn: !!document.querySelector('[data-act="search"]'),
-          right: { pow: r('.pow').right, cluster: circ[circ.length - 1].right, apps: apps[apps.length - 1].right, seg: r('#tabs').right, vol: r('#vol').right, np: r('#np').right },
+          right: { pow: r('.pow').right, cluster: circ[circ.length - 1].right, apps: apps[apps.length - 1].right, seg: r('#tabs').right, vol: r('#volb').right, np: r('#np').right },
           dpad: r('#dpad').width,
           appsOverflow: document.querySelector('#apps').scrollWidth - document.querySelector('#apps').clientWidth,
         };
@@ -119,22 +119,8 @@ const ok = (cond, msg) => {
       ok(lay.lastApp === 'apps', `All apps is the last button in the row (${lay.lastApp})`);
       ok(lay.dpad >= 0.8 * (R - L), `D-pad ${Math.round(lay.dpad)}px fills the width (${Math.round(R - L)})`);
 
-      // volume 0: no fill at all; 1: a fill again
-      mock.answer('audio/setVolume', { volume: 0 });
-      await page.waitForFunction(() => document.querySelector('#vol .vn').textContent === '0');
-      const fill0 = await page.evaluate(() => {
-        const f = document.querySelector('#vol .fill');
-        const cs = getComputedStyle(f);
-        return { vis: cs.visibility, clip: cs.clipPath, zero: document.querySelector('#vol').classList.contains('zero') };
-      });
-      ok(fill0.zero && fill0.vis === 'hidden' && /inset\(0px 100%/.test(fill0.clip), `volume 0 shows no fill (${JSON.stringify(fill0)})`);
-      mock.answer('audio/setVolume', { volume: 3 });
-      await page.waitForFunction(() => document.querySelector('#vol .vn').textContent === '3');
-      const fill3 = await page.evaluate(() => {
-        const cs = getComputedStyle(document.querySelector('#vol .fill'));
-        return { vis: cs.visibility, clip: cs.clipPath };
-      });
-      ok(fill3.vis === 'visible' && /inset\(0px 97%/.test(fill3.clip), `volume 3 fills 3% (${JSON.stringify(fill3)})`);
+      // volume: buttons by default, the slider stays in the page but hidden
+      ok((await page.isHidden('#vol')) && (await page.isVisible('#volb')), 'volume shows - and + buttons, slider hidden');
 
       // keyboard: layout never moves, top bar shows the text, back only closes the keyboard
       const geo = () =>
@@ -143,7 +129,7 @@ const ok = (cond, msg) => {
             const b = document.querySelector(s).getBoundingClientRect();
             return [Math.round(b.top), Math.round(b.bottom), Math.round(b.width)];
           };
-          return { back: q('.c1 .wide'), vol: q('#vol'), dpad: q('#dpad'), np: q('#np'), hd: q('.hd') };
+          return { back: q('.c1 .wide'), vol: q('#volb'), dpad: q('#dpad'), np: q('#np'), hd: q('.hd') };
         });
       const g0 = await geo();
       ok(g0.np[1] <= h && g0.back[1] <= h, `bottom rows on screen (${g0.np[1]} <= ${h})`);
@@ -369,7 +355,51 @@ const ok = (cond, msg) => {
       mock.setApp('netflix');
       await page.waitForSelector('#np-next', { state: 'hidden' });
 
-      // volume: drag, tap ends, mute
+      // volume buttons: tap = one step, hold = repeat, mute shows on the pill
+      mock.answer('audio/setVolume', { volume: 20 });
+      await until(() => mock.state.volume === 20, 'volume 20');
+      await page.click('#volb [data-vol="up"]');
+      await until(() => mock.state.volume === 21, 'tap + = up');
+      await page.click('#volb [data-vol="down"]');
+      await until(() => mock.state.volume === 20, 'tap - = down');
+      ok(true, '- and + step the volume once per tap');
+      const volPlus = await page.locator('#volb [data-vol="up"]').boundingBox();
+      await page.mouse.move(volPlus.x + volPlus.width / 2, volPlus.y + volPlus.height / 2);
+      await page.mouse.down();
+      await sleep(1000);
+      await page.mouse.up();
+      const held = mock.state.volume;
+      await sleep(400);
+      ok(held >= 23 && mock.state.volume === held, `holding + repeats and stops on release (20 -> ${held})`);
+      await page.click('#mute');
+      await until(() => mock.state.muted === true, 'muted');
+      await page.waitForSelector('#volb.muted');
+      ok((await page.getAttribute('#mute', 'aria-pressed')) === 'true', 'mute shows muted state');
+      await page.click('#mute');
+      await until(() => mock.state.muted === false, 'unmuted');
+
+      // volume_control: slider brings the old slider back (drag, tap ends, fill)
+      if (w === 412) {
+        config.volume_control = 'slider';
+        await page.reload();
+        await page.waitForSelector('#vol:not([hidden])');
+        ok(await page.isHidden('#volb'), 'option slider: slider shown, buttons hidden');
+      // volume 0: no fill at all; 3: a fill again
+      mock.answer('audio/setVolume', { volume: 0 });
+      await page.waitForFunction(() => document.querySelector('#vol .vn').textContent === '0');
+      const fill0 = await page.evaluate(() => {
+        const f = document.querySelector('#vol .fill');
+        const cs = getComputedStyle(f);
+        return { vis: cs.visibility, clip: cs.clipPath, zero: document.querySelector('#vol').classList.contains('zero') };
+      });
+      ok(fill0.zero && fill0.vis === 'hidden' && /inset\(0px 100%/.test(fill0.clip), `volume 0 shows no fill (${JSON.stringify(fill0)})`);
+      mock.answer('audio/setVolume', { volume: 3 });
+      await page.waitForFunction(() => document.querySelector('#vol .vn').textContent === '3');
+      const fill3 = await page.evaluate(() => {
+        const cs = getComputedStyle(document.querySelector('#vol .fill'));
+        return { vis: cs.visibility, clip: cs.clipPath };
+      });
+      ok(fill3.vis === 'visible' && /inset\(0px 97%/.test(fill3.clip), `volume 3 fills 3% (${JSON.stringify(fill3)})`);
       mock.answer('audio/setVolume', { volume: 20 });
       await page.waitForFunction(() => document.querySelector('#vol .vn').textContent === '20');
       const v = await page.locator('#vol').boundingBox();
@@ -386,12 +416,11 @@ const ok = (cond, msg) => {
       await page.mouse.click(v.x + v.width / 2, v.y + v.height / 2);
       await sleep(300);
       ok(mock.state.volume === 40, 'volume ends step, middle tap does nothing');
-      await page.click('#mute');
-      await until(() => mock.state.muted === true, 'muted');
-      await page.waitForSelector('#vol.muted');
-      ok((await page.getAttribute('#mute', 'aria-pressed')) === 'true', 'mute shows muted state');
-      await page.click('#mute');
-      await until(() => mock.state.muted === false, 'unmuted');
+
+        config.volume_control = 'buttons';
+        await page.reload();
+        await page.waitForSelector('#volb:not([hidden])');
+      }
 
       // More sheet
       await page.click('[data-act="sheet"][data-arg="more"]');

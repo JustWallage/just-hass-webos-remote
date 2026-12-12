@@ -6,6 +6,9 @@ export const DEFAULTS = {
   tv_host: '',
   tv_mac: '',
   port: 8765,
+  // http://remote.local: mDNS name ('' = off) and the app on port 80 as well (no :8765 needed).
+  mdns_name: 'remote',
+  listen_port_80: true,
   wol_broadcast: '255.255.255.255',
   favorites: ['netflix', 'youtube.leanback.v4', 'Spotify', 'Videoland', 'NPO Start'],
   // The phone's Home key opens this app (our own launcher); '' = the TV's stock home.
@@ -13,6 +16,8 @@ export const DEFAULTS = {
   mini_tv_interval_ms: 1000,
   pointer_scale: 1,
   track_skip: 'channel',
+  // 'buttons' = - and + (volume goes to the Sharp, the TV's own number means nothing); 'slider' = the old TV slider.
+  volume_control: 'buttons',
   screen_width: 1920,
   screen_height: 1080,
   ha_shortcuts: [],

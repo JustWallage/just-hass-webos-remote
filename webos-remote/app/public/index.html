@@ -130,7 +130,12 @@
       <div class="row">
         <div class="c1"><button type="button" class="wide" data-act="key" data-arg="BACK"><span class="ic"><svg class="i"><use href="#i-back"/></svg></span>Back</button></div>
         <div class="c2">
-          <div class="trk" id="vol" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="vrock" id="volb" role="group" aria-label="Volume">
+            <button type="button" class="vb" data-vol="down" aria-label="Volume down"><svg class="i"><use href="#i-minus"/></svg></button>
+            <span class="vmid" aria-hidden="true"><svg class="i si"><use href="#i-spk3"/></svg><svg class="i mi"><use href="#i-mute"/></svg></span>
+            <button type="button" class="vb" data-vol="up" aria-label="Volume up"><svg class="i"><use href="#i-plus"/></svg></button>
+          </div>
+          <div class="trk" id="vol" hidden role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <div class="lay"><span class="end lo"><svg class="i si"><use href="#i-spk"/></svg><svg class="i mi"><use href="#i-mute"/></svg></span><b class="vn">–</b><span class="end hi"><svg class="i"><use href="#i-spk3"/></svg></span></div>
             <div class="lay fill"><span class="end lo"><svg class="i si"><use href="#i-spk"/></svg><svg class="i mi"><use href="#i-mute"/></svg></span><b class="vn">–</b><span class="end hi"><svg class="i"><use href="#i-spk3"/></svg></span></div>
           </div>

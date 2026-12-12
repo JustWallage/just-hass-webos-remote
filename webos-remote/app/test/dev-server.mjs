@@ -12,7 +12,7 @@ import { MockTv } from './mock-tv.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tv = await new MockTv().start();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webos-dev-'));
-fs.writeFileSync(path.join(dir, 'options.json'), JSON.stringify({ mini_tv: true, mini_tv_interval_ms: 1000 }));
+fs.writeFileSync(path.join(dir, 'options.json'), JSON.stringify({ mini_tv: true, mini_tv_interval_ms: 1000, mdns_name: '', listen_port_80: false }));
 const port = process.env.PORT || '8765';
 const app = spawn(process.execPath, [path.join(here, '..', 'src', 'main.js')], {
   stdio: 'inherit',

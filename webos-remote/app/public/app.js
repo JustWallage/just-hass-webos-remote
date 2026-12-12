@@ -233,6 +233,7 @@ function renderState() {
   $('.lbl', mute).textContent = s.muted ? 'Muted' : 'Mute';
   markCurrentApp();
   if (!volCtl.dragging()) drawVolume(s.volume, !!s.muted);
+  volBtns.classList.toggle('muted', !!s.muted);
   renderNowPlaying();
   syncKeyboard();
   if (tab === 'mini') renderMini();
@@ -302,6 +303,56 @@ volEl.addEventListener('keydown', (e) => {
   e.preventDefault();
   remote.volume(dir);
 });
+
+/* Volume buttons (default; option volume_control: slider brings the slider above back). The TV
+ * refuses volume while it sends sound out over optical, but its volume daemon still hears the
+ * request and steps the Sharp, so - and + keep going to the TV: they follow whatever the TV outputs.
+ * Tap = one step, hold = repeat (the IR board queues the steps). */
+const volBtns = $('#volb');
+const VOL_HOLD_DELAY = 400;
+const VOL_HOLD_EVERY = 160;
+let volHold = 0;
+let volRepeat = 0;
+const volStop = () => {
+  clearTimeout(volHold);
+  clearInterval(volRepeat);
+  volHold = volRepeat = 0;
+  for (const b of volBtns.querySelectorAll('.vb.on')) b.classList.remove('on');
+};
+const volStep = (dir) => {
+  remote.volume(dir);
+  buzz();
+};
+volBtns.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest('.vb');
+  if (!b || e.button > 0) return;
+  e.preventDefault();
+  try {
+    b.setPointerCapture(e.pointerId);
+  } catch {
+    /* synthetic events */
+  }
+  volStop();
+  b.classList.add('on');
+  const dir = b.dataset.vol;
+  volStep(dir);
+  volHold = setTimeout(() => {
+    volRepeat = setInterval(() => volStep(dir), VOL_HOLD_EVERY);
+  }, VOL_HOLD_DELAY);
+});
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) volBtns.addEventListener(ev, volStop);
+volBtns.addEventListener('click', (e) => {
+  // keyboard / screen reader activation (pointer presses already sent their step on pointerdown)
+  const b = e.target.closest('.vb');
+  if (b && e.detail === 0) volStep(b.dataset.vol);
+});
+volBtns.addEventListener('contextmenu', (e) => e.preventDefault());
+function renderVolumeControl() {
+  const slider = !!S.features.volumeSlider;
+  volEl.hidden = !slider;
+  volBtns.hidden = slider;
+  if (slider) volStop();
+}
 
 /* ---------- D-pad: tap, hold-to-repeat, and joystick drag ----------
  * Tap an arrow or OK: one key. Hold an arrow still: repeat. Touch anywhere on the D-pad and drag
@@ -1025,6 +1076,7 @@ remote.on((store, what) => {
       gotHello = true;
       kbWasOpen = false;
       renderApps();
+      renderVolumeControl();
       setTab(ls.get('tab', 'buttons'), { force: true });
       applyTheme();
       renderState();

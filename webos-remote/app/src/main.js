@@ -5,7 +5,9 @@ import { TvClient } from './tv.js';
 import { Capture } from './capture.js';
 import { HomeAssistant } from './ha.js';
 import { createServer } from './server.js';
+import http from 'node:http';
 import { discover } from './discover.js';
+import { startMdns } from './mdns.js';
 import { log, setLevel } from './log.js';
 
 const config = loadConfig();
@@ -71,8 +73,22 @@ if (!host) {
 const { server } = createServer({ tv, config, capture, ha, log });
 server.listen(config.port, () => log.info(`phone remote on http://0.0.0.0:${config.port}`));
 
+// http://<mdns_name>.local: an mDNS name for this machine plus the same app on port 80, so the
+// address needs no IP and no :port. Either part failing (port 80 taken) only logs a warning.
+const mdns = config.mdns_name ? startMdns({ name: config.mdns_name, log }) : null;
+let server80 = null;
+if (config.listen_port_80 && Number(config.port) !== 80) {
+  server80 = http.createServer();
+  server80.on('request', (req, res) => server.emit('request', req, res));
+  server80.on('upgrade', (req, socket, head) => server.emit('upgrade', req, socket, head));
+  server80.on('error', (err) => log.warn(`port 80: ${err.message} (use :${config.port} in the address)`));
+  server80.listen(80, () => log.info(`phone remote also on port 80${mdns ? `: http://${mdns.host}` : ''}`));
+}
+
 const shutdown = () => {
   tv.stop();
+  mdns?.stop();
+  server80?.close();
   server.close();
   setTimeout(() => process.exit(0), 300).unref();
 };

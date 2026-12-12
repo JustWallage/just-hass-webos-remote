@@ -49,7 +49,7 @@ when Home Assistant's movie mode is on. When the TV is off, the whole screen is 
    Give the TV a fixed IP in the router.
 4. **Pairing (at home, TV on):** open the add-on log. The TV shows *"Allow this device to connect?"*. Accept it with the
    Magic Remote. You only do this once. The key survives restarts and updates, but not uninstalling.
-5. On the phone, open `http://homeassistant.local:8765` (or `http://<pi-ip>:8765`) and add it to the home screen.
+5. On the phone, open `http://remote.local` (or `http://homeassistant.local:8765`, or `http://<pi-ip>:8765`) and add it to the home screen.
 
 ### TV settings for power-on
 
@@ -69,11 +69,14 @@ when Home Assistant's movie mode is on. When the TV is off, the whole screen is 
 | `tv_host` | empty → SSDP discovery | TV IP/hostname |
 | `tv_mac` | read from TV | MAC for Wake-on-LAN (`aa:bb:cc:dd:ee:ff`); only needed when the TV was never on while the add-on ran, or detection picks the wrong one |
 | `port` | 8765 | port the phone app is served on (host network) |
+| `mdns_name` | remote | the add-on answers `<name>.local` on the LAN (mDNS) with the Pi's address; empty = off |
+| `listen_port_80` | true | also serve the app on port 80, so `http://remote.local` needs no `:8765` (a warning in the log if port 80 is taken) |
 | `wol_broadcast` | 255.255.255.255 | extra broadcast address; the subnet broadcasts of the host's interfaces are always added |
 | `favorites` | Netflix, YouTube, Spotify, Videoland, NPO Start | app ids **or app titles** (Videoland's and NPO Start's ids aren't published) for the launcher row (up to five; apps not on the TV are skipped); everything else is under *All apps* |
 | `home_app` | `nl.just.home` | app the phone's **Home** button opens (our own launcher); empty = the TV's stock home. If the app isn't on the TV or won't start, Home falls back to the stock Home key |
 | `mini_tv_interval_ms` | 1000 | screenshot interval |
 | `track_skip` | channel | next/previous track: `channel` = CHANNELUP/CHANNELDOWN, `seek` = rewind/fast-forward |
+| `volume_control` | buttons | `buttons` = − and + (tap = one step, hold = repeat); `slider` = the old drag slider with the TV's volume number. Both send volume to the TV, so they follow whatever the TV outputs to (with optical out the TV refuses the step but its volume daemon passes it to the Sharp). |
 | `pointer_scale` | 1 | tap-to-click calibration for the mini TV (pointer acceleration differs per firmware) |
 | `ha_shortcuts` | [] | list of `{name, entity_id, icon?}`. `scene.*`/`script.*` are turned on, everything else is toggled. |
 | `theme_entity` | `input_boolean.movie_mode` | when this entity is `on`, the app switches to its dark theme (Theme: Auto) |

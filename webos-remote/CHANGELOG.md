@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.0
+
+- Volume is now a − / + pill instead of the slider: tap for one step, hold to keep going. The
+  steps still go to the TV, so they follow whatever the TV plays through (the Sharp today). The
+  slider is still there: set the new option `volume_control` to `slider` to bring it back.
+- The remote is at **http://remote.local**: the add-on answers that name on the network itself (mDNS),
+  so the address keeps working if the Pi's IP changes, and also serves the app on port 80, so no
+  `:8765` is needed. Options `mdns_name` (default `remote`, empty = off) and `listen_port_80`.
+  `http://<pi-ip>:8765` keeps working. The command API works there too, e.g. `POST
+  http://remote.local/api/command` with `{"type":"volume","action":"up"}` for phone shortcuts.
+- Updates show up at once: the page's scripts and styles are no longer cached for an hour, so a new
+  version can't load with an old script.
+
 ## 0.8.0
 
 - After *Turn on*, the remote shows after 3 seconds instead of waiting until the add-on has heard

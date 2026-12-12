@@ -76,6 +76,7 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
 
   const features = () => ({
     miniTv: !!capture,
+    volumeSlider: config.volume_control === 'slider',
     ha: !!ha?.enabled,
     movieModeTheme: !!(ha?.available && themeEntity),
     search: searchInfo(),
@@ -318,7 +319,9 @@ function serveStatic(dir, pathname, res) {
       return res.end('not found');
     }
     const type = TYPES[path.extname(file)] || 'application/octet-stream';
-    const noCache = rel === '/index.html' || rel === '/sw.js' || rel.endsWith('.webmanifest');
+    // page, scripts and styles revalidate on every load (tiny, LAN), so an update never mixes a new
+    // page with an hour-old cached script; icons and images may cache.
+    const noCache = /\.(html|js|css|webmanifest)$/.test(rel);
     res.writeHead(200, { 'content-type': type, 'cache-control': noCache ? 'no-cache' : 'public, max-age=3600' });
     res.end(buf);
   });

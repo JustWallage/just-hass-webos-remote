@@ -255,6 +255,25 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
 .trk.muted .mi { display: block; }
 .trk.muted .si { display: none; }
 
+/* volume buttons: one pill, - and + halves, speaker in the middle (same size as the slider) */
+.vrock {
+  --h: calc(64px * var(--s));
+  display: flex; align-items: stretch; height: var(--h); border-radius: calc(var(--h) / 2); background: var(--tile);
+  box-shadow: 0 0 0 1px var(--line2); flex: 1; overflow: hidden;
+}
+.vrock .vb {
+  flex: 1; display: grid; place-items: center; color: var(--pink); padding: 0; border-radius: 0; background: transparent; box-shadow: none;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.vrock .vb .i { width: calc(28px * var(--s)); height: calc(28px * var(--s)); stroke-width: 2.4; }
+.vrock .vb:active { transform: none; filter: none; }
+.vrock .vb.on { background: var(--glow); color: var(--acc); }
+.vrock .vb:focus-visible { outline: 3px solid var(--acc); outline-offset: -3px; }
+.vrock .vmid { flex: none; display: grid; place-items: center; width: calc(44px * var(--s)); color: var(--pmut); }
+.vrock .mi { display: none; }
+.vrock.muted .mi { display: block; }
+.vrock.muted .si { display: none; }
+
 /* now playing */
 .npc {
   display: flex; align-items: center; gap: calc(10px * var(--s)); min-height: calc(64px * var(--s)); padding: 4px 4px 4px var(--gut); /* text sits on the same 16px edge as everything else */
