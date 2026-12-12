@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1
+
+- remote.local is only announced on the home network, not on Home Assistant's internal Docker
+  network (0.9.0 also announced it there).
+
 ## 0.9.0
 
 - Volume is now a − / + pill instead of the slider: tap for one step, hold to keep going. The

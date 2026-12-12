@@ -14,7 +14,9 @@ const TYPE_NSEC = 47;
 const TYPE_ANY = 255;
 const TTL = 120;
 
-const DOCKER_NETS = [/^172\.17\./, /^172\.30\.(3[2-3])\./]; // docker0, HA's hassio bridge
+// HA's internal networks: hassio bridge (172.30.x.x, e.g. 172.30.32.0/23 or 172.30.232.0/23), docker0.
+const DOCKER_NETS = [/^172\.17\./, /^172\.30\./];
+const DOCKER_IFACES = /^(hassio|docker|veth|br-)/;
 
 function ipToInt(ip) {
   return ip.split('.').reduce((n, p) => (n << 8) + Number(p), 0) >>> 0;
@@ -23,7 +25,8 @@ function ipToInt(ip) {
 /** IPv4 interfaces that face the LAN (no loopback, no docker / hassio bridges). */
 export function lanAddresses(interfaces = os.networkInterfaces()) {
   const out = [];
-  for (const list of Object.values(interfaces)) {
+  for (const [ifname, list] of Object.entries(interfaces)) {
+    if (DOCKER_IFACES.test(ifname)) continue;
     for (const a of list || []) {
       if (a.family !== 'IPv4' && a.family !== 4) continue;
       if (a.internal || DOCKER_NETS.some((re) => re.test(a.address))) continue;

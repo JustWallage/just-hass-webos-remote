@@ -15,6 +15,8 @@ const IFACES = {
   lo: [{ family: 'IPv4', address: '127.0.0.1', netmask: '255.0.0.0', internal: true }],
   hassio: [{ family: 'IPv4', address: '172.30.32.1', netmask: '255.255.254.0', internal: false }],
   docker0: [{ family: 'IPv4', address: '172.17.0.1', netmask: '255.255.0.0', internal: false }],
+  hassio2: [{ family: 'IPv4', address: '172.30.232.1', netmask: '255.255.254.0', internal: false }],
+  eth9: [{ family: 'IPv4', address: '172.30.232.1', netmask: '255.255.254.0', internal: false }],
   wlan0: [{ family: 'IPv4', address: '192.168.2.6', netmask: '255.255.255.0', internal: false }],
 };
 
