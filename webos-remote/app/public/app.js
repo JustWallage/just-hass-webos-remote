@@ -136,7 +136,7 @@ function renderMode() {
   if (assumed) m = 'on';
   const on = m === 'on';
   const main = $('#main');
-  const offVol = m === 'off' || m === 'connecting';
+  const offVol = true; // volume is what you usually open the remote for: every screen has it
   main.toggleAttribute('data-off', !on);
   main.toggleAttribute('data-offvol', !on && offVol);
   $('#off').hidden = on;
@@ -1034,6 +1034,14 @@ document.addEventListener('click', (e) => {
       break;
     case 'power-on':
       powerOn();
+      break;
+    case 'recheck':
+      // look for the TV right now; if the page itself has no connection to the add-on, start over
+      buzz();
+      el.classList.add('spin');
+      setTimeout(() => el.classList.remove('spin'), 1200);
+      if (gotHello && S.server !== 'down') remote.probe();
+      else location.reload();
       break;
     case 'mute':
       buzz();

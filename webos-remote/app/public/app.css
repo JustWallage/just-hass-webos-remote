@@ -341,6 +341,13 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
 .off h2 { margin: 0; font-size: 28px; letter-spacing: -0.02em; line-height: 1.15; max-width: 16ch; }
 .off p { margin: 0; color: var(--pmut); max-width: 28ch; font-size: 16px; }
 .off .top-ic { width: 40px; height: 40px; color: var(--pmut); }
+.recheck {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 22px;
+  background: var(--tile); color: var(--pink); font-weight: 700; font-size: 15px; box-shadow: 0 0 0 1px var(--line2);
+}
+.recheck .i { width: 20px; height: 20px; }
+.recheck.spin .i { animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 .bigpow {
   width: min(230px, 60vw); aspect-ratio: 1; border-radius: 50%; background: var(--acc); color: var(--accInk);
   display: grid; place-items: center; box-shadow: 0 0 40px var(--glow); padding: 0;

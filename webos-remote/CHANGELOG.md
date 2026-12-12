@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.4
+
+- The volume pill shows on every screen, also *Can't reach the remote* and the pairing prompt.
+- *Check again* button under the power button: looks for the TV right away (reloads the page when
+  the page itself has lost the add-on).
+
 ## 0.9.3
 
 - Mute moved into the middle of the volume pill (also on the *TV is off* screen). The top row has
