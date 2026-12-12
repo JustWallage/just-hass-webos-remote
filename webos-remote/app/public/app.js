@@ -229,12 +229,20 @@ function powerOn() {
 }
 
 /* ---------- top buttons, now playing ---------- */
+function renderMovie() {
+  const b = $('#movie');
+  b.hidden = !S.features.movieMode;
+  const on = !!S.ambient?.movieMode;
+  b.setAttribute('aria-pressed', String(on));
+  $('.circ', b).classList.toggle('on', on);
+}
 function renderState() {
   const s = S.state;
   renderMode();
   // Mute sits in the middle of the volume pill. With the Sharp the TV never reports muted (the add-on
   // presses the speakers' own mute toggle), so the icon only shows a mute the TV itself knows about.
   $('#mute').setAttribute('aria-pressed', String(!!s.muted));
+  renderMovie();
   // Top row: Screen off, or Screen on while the screen is off.
   const scr = $('#scr');
   const screenOff = s.power === 'screen_off';
@@ -289,9 +297,12 @@ function renderNowPlaying() {
 
 /* ---------- volume ---------- */
 const volEl = $('#vol');
+const volMax = () => S.state.volumeMax || 100;
 function drawVolume(v, muted) {
   const has = typeof v === 'number';
-  volEl.style.setProperty('--p', has ? v : 0);
+  const max = volMax();
+  volEl.style.setProperty('--p', has ? Math.round((v / max) * 1000) / 10 : 0);
+  volEl.setAttribute('aria-valuemax', max);
   volEl.classList.toggle('zero', !has || v <= 0);
   volEl.classList.toggle('muted', muted);
   for (const n of volEl.querySelectorAll('.vn')) n.textContent = muted ? 'Muted' : has ? v : '–';
@@ -299,11 +310,16 @@ function drawVolume(v, muted) {
   volEl.setAttribute('aria-valuetext', muted ? `Muted, volume ${has ? v : 'unknown'}` : has ? String(v) : 'unknown');
 }
 const volCtl = attachVolume(volEl, remote, {
+  // TV speakers: 0-100, half the scale per slider width. Speakers with a few dozen steps: the whole
+  // scale over the width, so the fill under your finger matches the level.
+  max: volMax,
+  range: () => (S.state.volumeSource === 'speakers' ? volMax() : 50),
   render: (v) => drawVolume(v, false),
   onTap: (f) => {
+    // ends step the volume, the middle mutes (like the − / + pill)
     if (f < 0.28) remote.volume('down');
     else if (f > 0.72) remote.volume('up');
-    else return;
+    else remote.volume('mute');
     buzz();
   },
 });
@@ -1035,6 +1051,10 @@ document.addEventListener('click', (e) => {
     case 'power-on':
       powerOn();
       break;
+    case 'movie':
+      buzz();
+      remote.send({ type: 'movie' }).catch((err) => toast(err.message));
+      break;
     case 'recheck':
       // look for the TV right now; if the page itself has no connection to the add-on, start over
       buzz();
@@ -1139,6 +1159,7 @@ remote.on((store, what) => {
       break;
     case 'ambient':
       applyTheme();
+      renderMovie();
       if (S.sheet === 'more') renderMore();
       break;
     case 'capture':

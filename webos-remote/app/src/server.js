@@ -7,6 +7,7 @@ import { BUTTON_GROUPS } from './buttons.js';
 import { runSearch, searchInfo } from './search.js';
 import { tvGet } from './http-get.js';
 import { log as defaultLog } from './log.js';
+import { SpeakerVolume } from './speaker.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const TYPES = {
@@ -29,8 +30,18 @@ const TYPES = {
  * hello (everything at once), state, apps, inputs, keyboard, capture, shortcuts.
  * The same commands work as POST /api/command (JSON body) for scripts and quick testing.
  */
-export function createServer({ tv, config, capture, ha, log = defaultLog, publicDir = PUBLIC_DIR, iconGet = tvGet }) {
+export function createServer({ tv, config, capture, ha, log = defaultLog, publicDir = PUBLIC_DIR, iconGet = tvGet, speaker: speakerIn, stepMs = 60 }) {
   const clients = new Set();
+  // Speakers behind optical out: volume level from the IR board's estimate (see speaker.js).
+  const speaker =
+    speakerIn ||
+    new SpeakerVolume({ url: config.speaker_volume_url, output: config.speaker_volume_output || 'external_optical', tv, log });
+  speaker.start(() => clients.size > 0);
+  /** TV state for the phones, with the volume of whatever the TV plays through (and its scale). */
+  const stateOut = () =>
+    speaker.active()
+      ? { ...tv.state, volume: speaker.value, volumeMax: speaker.max ?? 100, volumeSource: 'speakers' }
+      : { ...tv.state, volumeMax: 100, volumeSource: 'tv' };
   let nextClient = 1;
 
   // favourites may be app ids or app titles ('NPO Start'); resolve to installed app ids
@@ -78,6 +89,59 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
   // up/down, doesn't report the attempt to anything on the TV, so then the add-on presses mute on the
   // speakers itself (option mute_fallback_url, e.g. the Sharp IR board's Mute button). With TV
   // speakers the TV accepts it and the fallback isn't used.
+  // Volume always goes to the TV, so it follows whatever the TV plays through. With the speakers
+  // behind optical the TV refuses the step (its volume daemon still passes it on to them): that
+  // refusal is expected, not an error, and the speakers' estimate moves along at once.
+  const refused = (err) => /Invalid volume|not allowed/i.test(err.message);
+  async function volumeStep(d) {
+    const ext = speaker.active();
+    try {
+      const r = await (d > 0 ? tv.volumeUp() : tv.volumeDown());
+      if (ext) speaker.local(speaker.value + d);
+      return r;
+    } catch (err) {
+      if (!ext || !refused(err)) throw err;
+      speaker.local(speaker.value + d);
+      return { speakers: true };
+    }
+  }
+  // Slider on the speakers: walk to the target one step at a time, as fast as the chain takes them
+  // (TV -> its daemon -> IR board, which queues them). A new target while walking just moves the goal.
+  let stepTarget = null;
+  let stepping = false;
+  async function stepTo(value) {
+    if (!Number.isFinite(value)) throw new Error('volume value missing');
+    stepTarget = Math.max(0, Math.min(speaker.max ?? 100, Math.round(value)));
+    if (stepping) return { queued: true };
+    stepping = true;
+    let cur = speaker.value;
+    try {
+      while (cur !== stepTarget) {
+        const d = stepTarget > cur ? 1 : -1;
+        await (d > 0 ? tv.volumeUp() : tv.volumeDown()).catch((err) => {
+          if (!refused(err)) throw err;
+        });
+        cur += d;
+        speaker.local(cur, { pendingSteps: Math.abs(stepTarget - cur) + 1 });
+        if (cur !== stepTarget) await new Promise((r) => setTimeout(r, stepMs));
+      }
+      return { volume: cur };
+    } finally {
+      stepping = false;
+    }
+  }
+
+  // Movie mode (Home Assistant input_boolean): the phone's Movie button and the remote's yellow key.
+  const movieEntity = config.movie_mode_entity || config.theme_entity;
+  async function movie(on) {
+    if (!ha?.available || !movieEntity) throw new Error('Movie mode needs Home Assistant (movie_mode_entity)');
+    const domain = movieEntity.split('.')[0];
+    const service = on === undefined ? 'toggle' : on ? 'turn_on' : 'turn_off';
+    await ha.call(`/services/${domain}/${service}`, { method: 'POST', body: JSON.stringify({ entity_id: movieEntity }) });
+    setTimeout(pollTheme, 300);
+    return { entity: movieEntity, service };
+  }
+
   async function mute(value) {
     try {
       return await tv.setMute(value === undefined ? !tv.state.muted : !!value);
@@ -98,6 +162,7 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
     volumeSlider: config.volume_control === 'slider',
     ha: !!ha?.enabled,
     movieModeTheme: !!(ha?.available && themeEntity),
+    movieMode: !!(ha?.available && movieEntity),
     search: searchInfo(),
   });
 
@@ -112,7 +177,8 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
     for (const c of clients) if (c.readyState === 1) c.send(data);
   };
 
-  tv.on('state', (state) => broadcast({ type: 'state', state }));
+  tv.on('state', () => broadcast({ type: 'state', state: stateOut() }));
+  speaker.on('change', () => broadcast({ type: 'state', state: stateOut() }));
   tv.on('apps', () => broadcast({ type: 'apps', apps: appsPayload(), favorites: favorites() }));
   tv.on('inputs', (inputs) => broadcast({ type: 'inputs', inputs }));
   tv.on('keyboard', (keyboard) => broadcast({ type: 'keyboard', keyboard }));
@@ -136,9 +202,8 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
       case 'scroll':
         return tv.scroll(Number(c.dx) || 0, Number(c.dy) || 0);
       case 'volume':
-        if (c.action === 'up') return tv.volumeUp();
-        if (c.action === 'down') return tv.volumeDown();
-        if (c.action === 'set') return tv.setVolume(Number(c.value));
+        if (c.action === 'up' || c.action === 'down') return volumeStep(c.action === 'up' ? 1 : -1);
+        if (c.action === 'set') return speaker.active() ? stepTo(Number(c.value)) : tv.setVolume(Number(c.value));
         if (c.action === 'mute') return mute(c.value);
         throw new Error(`unknown volume action: ${c.action}`);
       case 'media':
@@ -186,6 +251,8 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
       case 'ha':
         if (!ha) throw new Error('Home Assistant hooks not configured');
         return ha.run(c.entityId);
+      case 'movie':
+        return movie(c.on);
       case 'toast':
         return tv.toast(c.message);
       case 'refresh':
@@ -199,7 +266,7 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
   async function hello(ws) {
     send(ws, {
       type: 'hello',
-      state: tv.state,
+      state: stateOut(),
       apps: appsPayload(),
       favorites: favorites(),
       inputs: tv.inputs,
@@ -264,7 +331,7 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
     const url = new URL(req.url, 'http://x');
     const p = url.pathname;
     try {
-      if (p === '/api/state' && req.method === 'GET') return json(res, 200, { state: tv.state, features: features() });
+      if (p === '/api/state' && req.method === 'GET') return json(res, 200, { state: stateOut(), features: features() });
       if (p === '/api/apps' && req.method === 'GET') return json(res, 200, { apps: appsPayload(), favorites: favorites() });
       if (p === '/api/inputs' && req.method === 'GET') return json(res, 200, { inputs: tv.inputs });
       if (p === '/api/buttons' && req.method === 'GET') return json(res, 200, { buttons: BUTTON_GROUPS });

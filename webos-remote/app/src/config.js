@@ -20,6 +20,12 @@ export const DEFAULTS = {
   volume_control: 'buttons',
   // POSTed when the TV refuses mute (sound out over optical), e.g. http://192.168.2.15/button/Mute/press.
   mute_fallback_url: '',
+  // Volume level of the speakers behind optical out, from the IR board's estimate (ESPHome number),
+  // e.g. http://192.168.2.15/number/Volume; used while the TV's sound output is speaker_volume_output.
+  speaker_volume_url: '',
+  speaker_volume_output: 'external_optical',
+  // Home Assistant entity behind the Movie button and the remote's yellow key ('' = theme_entity).
+  movie_mode_entity: '',
   screen_width: 1920,
   screen_height: 1080,
   ha_shortcuts: [],

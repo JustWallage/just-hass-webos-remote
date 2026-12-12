@@ -217,7 +217,9 @@ export function attachTouchpad(el, remote, { speed = 1.6, accel = 0.06 } = {}) {
  * `slop` px; a press that never moves that far is a tap: `onTap(fraction)` gets where along the
  * slider it landed (0 = start/left/bottom, 1 = end), e.g. to step the volume from the end icons.
  */
-export function attachVolume(el, remote, { axis = 'x', max = 100, range = 50, slop = 6, render, onTap } = {}) {
+export function attachVolume(el, remote, { axis = 'x', max: maxOpt = 100, range: rangeOpt = 50, slop = 6, render, onTap } = {}) {
+  // max / range may be functions: the scale follows the output (TV 0-100, speakers 0-their max)
+  const val = (o) => (typeof o === 'function' ? o() : o);
   let startPos = 0;
   let startVal = 0;
   let local = null;
@@ -247,7 +249,7 @@ export function attachVolume(el, remote, { axis = 'x', max = 100, range = 50, sl
     if (local === null && Math.abs(px) < slop) return;
     if (local === null) local = startVal;
     const size = axis === 'x' ? el.clientWidth : el.clientHeight;
-    const v = Math.max(0, Math.min(max, Math.round(startVal + (px / size) * range)));
+    const v = Math.max(0, Math.min(val(maxOpt), Math.round(startVal + (px / size) * val(rangeOpt))));
     if (v !== local) {
       local = v;
       buzz(3);

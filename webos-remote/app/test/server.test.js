@@ -232,3 +232,56 @@ test('mute: the TV takes it when it can; when it refuses (optical out) the speak
     await new Promise((r) => board.close(r));
   }
 });
+
+test('speakers behind optical: level from the board estimate, steps not errors, slider walks fast', async () => {
+  const http = await import('node:http');
+  let boardValue = 10;
+  const board = http.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ id: 'number-volume', value: String(boardValue), state: String(boardValue), min_value: '0', max_value: '30', step: '1' }));
+  });
+  await new Promise((r) => board.listen(0, '127.0.0.1', r));
+  const cfg = { ...DEFAULTS, speaker_volume_url: `http://127.0.0.1:${board.address().port}/number/Volume` };
+  const s2 = createServer({ tv, config: cfg, capture: null, ha: null, log: quiet, publicDir: path.join(dir, 'public') });
+  await new Promise((r) => s2.server.listen(0, '127.0.0.1', r));
+  const b2 = `http://127.0.0.1:${s2.server.address().port}`;
+  const post = (cmd) => fetch(`${b2}/api/command`, { method: 'POST', body: JSON.stringify(cmd) }).then((r) => r.json());
+  const state = () => fetch(`${b2}/api/state`).then((r) => r.json()).then((j) => j.state);
+  mock.refuseVolume = true;
+  try {
+    await until(async () => (await state()).volumeSource === 'speakers');
+    let st = await state();
+    assert.equal(st.volume, 10);
+    assert.equal(st.volumeMax, 30);
+
+    const up = await post({ type: 'volume', action: 'up' });
+    assert.equal(up.ok, true, 'the TV refusing a step is not an error while it plays through the speakers');
+    assert.equal((await state()).volume, 11, 'estimate moves along at once');
+
+    const before = mock.requests.filter((r) => r.uri === 'audio/volumeUp').length;
+    const t0 = Date.now();
+    const set = await post({ type: 'volume', action: 'set', value: 16 });
+    const took = Date.now() - t0;
+    assert.equal(set.ok, true);
+    assert.equal(mock.requests.filter((r) => r.uri === 'audio/volumeUp').length - before, 5, 'five single steps');
+    assert.ok(took < 1500, `5 steps in ${took} ms`);
+    assert.equal((await state()).volume, 16);
+    boardValue = 12; // the board's count lags its IR queue: no jump back right after our steps
+    await s2.pollTheme?.();
+    assert.equal((await state()).volume, 16);
+  } finally {
+    mock.refuseVolume = false;
+    for (const c of s2.clients) c.terminate();
+    await new Promise((r) => s2.server.close(r));
+    await new Promise((r) => board.close(r));
+  }
+});
+
+test('movie: toggles the movie-mode entity in Home Assistant', async () => {
+  haCalls.length = 0;
+  const r = await fetch(`http://${base}/api/command`, { method: 'POST', body: JSON.stringify({ type: 'movie' }) }).then((x) => x.json());
+  assert.equal(r.ok, true);
+  const call = haCalls.find((c) => c.url.includes('/services/input_boolean/toggle'));
+  assert.ok(call, `toggle called (${haCalls.map((c) => c.url).join(', ')})`);
+  assert.match(call.init.body, /input_boolean\.movie_mode/);
+});

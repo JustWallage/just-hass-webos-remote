@@ -1,5 +1,5 @@
 name: webOS Phone Remote
-version: "0.9.4"
+version: "0.10.0"
 slug: webos_remote
 description: Phone web app (PWA) that replaces the LG Magic Remote, talking to the TV directly (SSAP)
 url: https://github.com/JustWallage/just-hass-webos-remote
@@ -33,6 +33,9 @@ options:
   track_skip: channel
   volume_control: buttons
   mute_fallback_url: ""
+  speaker_volume_url: ""
+  speaker_volume_output: external_optical
+  movie_mode_entity: ""
   ha_shortcuts: []
   theme_entity: input_boolean.movie_mode
   log_level: info
@@ -51,6 +54,9 @@ schema:
   track_skip: list(channel|seek)
   volume_control: list(buttons|slider)
   mute_fallback_url: str?
+  speaker_volume_url: str?
+  speaker_volume_output: str?
+  movie_mode_entity: str?
   screen_width: int?
   screen_height: int?
   ha_shortcuts:

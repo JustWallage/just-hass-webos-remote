@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0
+
+- **Movie** button in the top row (between Screen off and More): toggles Home Assistant movie mode
+  (`movie_mode_entity`, default `theme_entity`) and lights up while it's on. Also a `movie` command
+  for the API, so a TV remote key can trigger it.
+- Speakers behind optical out can report a volume level (`speaker_volume_url`, e.g. the Sharp IR
+  board's estimate): the slider shows it on the speakers' own scale and walks to a dragged level in
+  single steps through the TV. The TV refusing those steps is no longer shown as an error.
+- Slider: a tap in the middle mutes.
+
 ## 0.9.4
 
 - The volume pill shows on every screen, also *Can't reach the remote* and the pairing prompt.

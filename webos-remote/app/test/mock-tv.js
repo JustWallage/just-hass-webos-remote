@@ -174,8 +174,11 @@ export class MockTv extends EventEmitter {
         this.push('audio/getVolume', { volumeStatus: { volume: this.state.volume, muteStatus: this.state.muted } });
         return {};
       case 'audio/volumeUp':
+        // like the CX with sound out over optical: refused (its volume daemon still sees it)
+        if (this.refuseVolume) return { __error: '19 Invalid volumeUp Parameters requested' };
         return this.answer('audio/setVolume', { volume: this.state.volume + 1 });
       case 'audio/volumeDown':
+        if (this.refuseVolume) return { __error: '19 Invalid volumeDown Parameters requested' };
         return this.answer('audio/setVolume', { volume: this.state.volume - 1 });
       case 'audio/setMute':
         // like the CX with sound out over optical

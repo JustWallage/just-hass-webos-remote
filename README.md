@@ -78,6 +78,9 @@ when Home Assistant's movie mode is on. When the TV is off, the whole screen is 
 | `track_skip` | channel | next/previous track: `channel` = CHANNELUP/CHANNELDOWN, `seek` = rewind/fast-forward |
 | `volume_control` | buttons | `buttons` = − and + (tap = one step, hold = repeat); `slider` = the old drag slider with the TV's volume number. Both send volume to the TV, so they follow whatever the TV outputs to (with optical out the TV refuses the step but its volume daemon passes it to the Sharp). |
 | `mute_fallback_url` | (empty) | POSTed when the TV refuses mute (sound out over optical, where the TV reports nothing about it), e.g. the Sharp IR board's `http://192.168.2.15/button/Mute/press`; empty = just report the refusal |
+| `speaker_volume_url` | (empty) | Volume level of speakers that can't report it, used while the TV's sound output is `speaker_volume_output`: an ESPHome number with `value` and `max_value`, e.g. the Sharp IR board's `http://192.168.2.15/number/Volume`. The slider then shows that level on the speakers' own scale, and dragging it sends single volume steps through the TV, about 15 a second |
+| `speaker_volume_output` | `external_optical` | The TV sound output those speakers are on |
+| `movie_mode_entity` | (empty = `theme_entity`) | Home Assistant entity the **Movie** button in the top row toggles (also `POST /api/command {"type":"movie"}`, e.g. from a remote key) |
 | `pointer_scale` | 1 | tap-to-click calibration for the mini TV (pointer acceleration differs per firmware) |
 | `ha_shortcuts` | [] | list of `{name, entity_id, icon?}`. `scene.*`/`script.*` are turned on, everything else is toggled. |
 | `theme_entity` | `input_boolean.movie_mode` | when this entity is `on`, the app switches to its dark theme (Theme: Auto) |
