@@ -65,9 +65,13 @@ export class SpeakerVolume extends EventEmitter {
     }
   }
 
-  /** Our own value (after sending steps); keeps it for a while so a lagging read doesn't jump back. */
+  /**
+   * Our own value (after sending steps); keeps it for a while so a lagging read doesn't jump back.
+   * The board sends queued steps with a gap of its own (its "Volume step gap", up to ~1 s), so the
+   * hold covers every step still in its queue and is never shortened by a later step.
+   */
   local(value, { pendingSteps = 1 } = {}) {
-    this.holdUntil = Date.now() + 1200 + pendingSteps * 150;
+    this.holdUntil = Math.max(this.holdUntil, Date.now() + 1200 + pendingSteps * 1000);
     this.set(value);
     clearTimeout(this.soon);
     this.soon = setTimeout(() => this.refresh(), this.holdUntil - Date.now() + 50);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.1
+
+- Slider on the speakers: keeps showing the level you dragged to until the IR board has worked
+  through its queue (it now paces steps with its own, slower, tunable gap).
+
 ## 0.11.0
 
 - **Movie lights** (was Movie): the label says what it switches. `movie_mode_entity` may be a script,
