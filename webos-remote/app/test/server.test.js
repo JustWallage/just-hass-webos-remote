@@ -198,3 +198,37 @@ test('config: the untouched old default favourites move to the new default (with
   assert.equal(loadConfig({ optionsPath: '/nonexistent', env: {} }).home_app, 'nl.just.home');
   fs.rmSync(p);
 });
+
+test('mute: the TV takes it when it can; when it refuses (optical out) the speakers get mute_fallback_url', async () => {
+  const http = await import('node:http');
+  let presses = 0;
+  const board = http.createServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/button/Mute/press') presses++;
+    res.end();
+  });
+  await new Promise((r) => board.listen(0, '127.0.0.1', r));
+  const post = (cmd) =>
+    fetch(`http://${base}/api/command`, { method: 'POST', body: JSON.stringify(cmd) }).then((r) => r.json());
+  try {
+    config.mute_fallback_url = `http://127.0.0.1:${board.address().port}/button/Mute/press`;
+    mock.refuseMute = false;
+    const r1 = await post({ type: 'volume', action: 'mute', value: true });
+    assert.equal(r1.ok, true);
+    assert.equal(presses, 0, 'TV accepted: no fallback');
+    await post({ type: 'volume', action: 'mute', value: false });
+
+    mock.refuseMute = true;
+    const r2 = await post({ type: 'volume', action: 'mute' });
+    assert.equal(r2.ok, true);
+    assert.equal(presses, 1, 'TV refused: speakers pressed once');
+
+    config.mute_fallback_url = '';
+    const r3 = await post({ type: 'volume', action: 'mute' });
+    assert.equal(r3.ok, false, 'no fallback configured: the refusal is reported');
+    assert.equal(presses, 1);
+  } finally {
+    mock.refuseMute = false;
+    config.mute_fallback_url = '';
+    await new Promise((r) => board.close(r));
+  }
+});

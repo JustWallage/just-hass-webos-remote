@@ -74,6 +74,25 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
   themeTimer?.unref();
   pollTheme();
 
+  // Mute goes to the TV first. With sound out over optical the TV refuses it and, unlike volume
+  // up/down, doesn't report the attempt to anything on the TV, so then the add-on presses mute on the
+  // speakers itself (option mute_fallback_url, e.g. the Sharp IR board's Mute button). With TV
+  // speakers the TV accepts it and the fallback isn't used.
+  async function mute(value) {
+    try {
+      return await tv.setMute(value === undefined ? !tv.state.muted : !!value);
+    } catch (err) {
+      const url = config.mute_fallback_url;
+      if (!url || !/muteVolume|not allowed/i.test(err.message)) throw err;
+      const r = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(3000) }).catch((e) => {
+        throw new Error(`The TV refused mute and the speakers didn't answer (${e.message})`);
+      });
+      if (!r.ok) throw new Error(`The TV refused mute and the speakers answered HTTP ${r.status}`);
+      log.debug(`mute: TV refused (${err.message}); pressed ${url}`);
+      return { fallback: true };
+    }
+  }
+
   const features = () => ({
     miniTv: !!capture,
     volumeSlider: config.volume_control === 'slider',
@@ -120,7 +139,7 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
         if (c.action === 'up') return tv.volumeUp();
         if (c.action === 'down') return tv.volumeDown();
         if (c.action === 'set') return tv.setVolume(Number(c.value));
-        if (c.action === 'mute') return tv.setMute(c.value === undefined ? !tv.state.muted : !!c.value);
+        if (c.action === 'mute') return mute(c.value);
         throw new Error(`unknown volume action: ${c.action}`);
       case 'media':
         return tv.media(c.action);

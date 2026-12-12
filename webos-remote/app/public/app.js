@@ -135,8 +135,13 @@ function renderMode() {
   renderStatus(m, assumed);
   if (assumed) m = 'on';
   const on = m === 'on';
-  $('#main').hidden = !on;
+  const main = $('#main');
+  const offVol = m === 'off' || m === 'connecting';
+  main.toggleAttribute('data-off', !on);
+  main.toggleAttribute('data-offvol', !on && offVol);
   $('#off').hidden = on;
+  // keep the off screen's content clear of the volume pill
+  $('#off').style.paddingBottom = !on && offVol ? `${Math.max(24, $('.shell').getBoundingClientRect().bottom - $('#volb').getBoundingClientRect().top + 12)}px` : '';
   document.body.dataset.mode = m;
   if (on) {
     if (!wasOn) requestAnimationFrame(() => fit());
@@ -320,7 +325,9 @@ const volStop = () => {
   for (const b of volBtns.querySelectorAll('.vb.on')) b.classList.remove('on');
 };
 const volStep = (dir) => {
-  remote.volume(dir);
+  // The pill also shows while the page is still connecting: then the add-on gets it over plain HTTP.
+  if (gotHello && S.server !== 'down') remote.volume(dir);
+  else fetch('api/command', { method: 'POST', body: JSON.stringify({ type: 'volume', action: dir }) }).catch(() => {});
   buzz();
 };
 volBtns.addEventListener('pointerdown', (e) => {
@@ -939,7 +946,7 @@ function measure(force = false) {
 function fit() {
   const root = document.documentElement.style;
   const main = $('#main');
-  if (!appW || main.hidden) return;
+  if (!appW) return;
   const surf = () => [...document.querySelectorAll('.surf')].find((el) => !el.hidden);
   const fits = (shellW) => {
     const el = surf();

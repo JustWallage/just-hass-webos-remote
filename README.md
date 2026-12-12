@@ -77,6 +77,7 @@ when Home Assistant's movie mode is on. When the TV is off, the whole screen is 
 | `mini_tv_interval_ms` | 1000 | screenshot interval |
 | `track_skip` | channel | next/previous track: `channel` = CHANNELUP/CHANNELDOWN, `seek` = rewind/fast-forward |
 | `volume_control` | buttons | `buttons` = − and + (tap = one step, hold = repeat); `slider` = the old drag slider with the TV's volume number. Both send volume to the TV, so they follow whatever the TV outputs to (with optical out the TV refuses the step but its volume daemon passes it to the Sharp). |
+| `mute_fallback_url` | (empty) | POSTed when the TV refuses mute (sound out over optical, where the TV reports nothing about it), e.g. the Sharp IR board's `http://192.168.2.15/button/Mute/press`; empty = just report the refusal |
 | `pointer_scale` | 1 | tap-to-click calibration for the mini TV (pointer acceleration differs per firmware) |
 | `ha_shortcuts` | [] | list of `{name, entity_id, icon?}`. `scene.*`/`script.*` are turned on, everything else is toggled. |
 | `theme_entity` | `input_boolean.movie_mode` | when this entity is `on`, the app switches to its dark theme (Theme: Auto) |

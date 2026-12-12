@@ -108,6 +108,7 @@ export class MockTv extends EventEmitter {
       const reply = this.answer(uri, msg.payload || {});
       if (reply === undefined) return undefined;
       if (reply === null) return this.send(ws, { type: 'error', id: msg.id, error: `404 no such service or method: ${uri}` });
+      if (reply.__error) return this.send(ws, { type: 'error', id: msg.id, error: reply.__error });
       this.send(ws, { type: 'response', id: msg.id, payload: { returnValue: true, ...reply } });
     });
   }
@@ -177,6 +178,8 @@ export class MockTv extends EventEmitter {
       case 'audio/volumeDown':
         return this.answer('audio/setVolume', { volume: this.state.volume - 1 });
       case 'audio/setMute':
+        // like the CX with sound out over optical
+        if (this.refuseMute) return { __error: '19 Invalid muteVolume Parameters requested' };
         this.state.muted = payload.mute;
         this.push('audio/getVolume', { volumeStatus: { volume: this.state.volume, muteStatus: this.state.muted } });
         return {};

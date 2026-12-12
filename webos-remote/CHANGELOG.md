@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.2
+
+- The − / + volume pill also shows on the *TV is off* and *Connecting…* screens, in exactly the
+  spot it has on the remote, so you can change the volume before the remote has found the TV
+  (while connecting it goes to the add-on over plain HTTP).
+- Mute reaches the speakers: with sound out over optical the TV refuses mute and, unlike volume
+  up/down, tells nothing on the TV about it. New option `mute_fallback_url`: when the TV refuses
+  mute, the add-on POSTs there instead (e.g. `http://192.168.2.15/button/Mute/press`, the Sharp IR
+  board). With TV speakers the TV mutes as before and the URL isn't used.
+
 ## 0.9.1
 
 - remote.local is only announced on the home network, not on Home Assistant's internal Docker

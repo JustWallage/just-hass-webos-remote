@@ -323,9 +323,13 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
   font-size: clamp(13px, 4.6cqw, 17px); font-weight: 600; line-height: 1.35; color: #cfc6bc; pointer-events: none;
 }
 
-/* off / pairing / server down */
+/* off / pairing / server down: an overlay on the remote, which stays laid out but invisible, so the
+   volume pill can show in exactly its usual spot while the TV is off or the page is still connecting.
+   Invisible elements take no taps, so the off screen below gets them, except on the pill. */
+.main[data-off] { visibility: hidden; z-index: 2; }
+.main[data-off][data-offvol] #volb { visibility: visible; }
 .off {
-  position: relative; z-index: 1; flex: 1; display: flex; flex-direction: column; align-items: center;
+  position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center;
   justify-content: center; gap: 18px; text-align: center;
   padding: max(24px, env(safe-area-inset-top, 0px)) 24px max(24px, env(safe-area-inset-bottom, 0px));
 }

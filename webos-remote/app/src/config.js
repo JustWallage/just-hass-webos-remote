@@ -18,6 +18,8 @@ export const DEFAULTS = {
   track_skip: 'channel',
   // 'buttons' = - and + (volume goes to the Sharp, the TV's own number means nothing); 'slider' = the old TV slider.
   volume_control: 'buttons',
+  // POSTed when the TV refuses mute (sound out over optical), e.g. http://192.168.2.15/button/Mute/press.
+  mute_fallback_url: '',
   screen_width: 1920,
   screen_height: 1080,
   ha_shortcuts: [],
