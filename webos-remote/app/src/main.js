@@ -48,6 +48,11 @@ const ha = new HomeAssistant({
   token: config.ha_token,
   log,
 });
+log.info(
+  ha.available
+    ? `Home Assistant API: ${config.ha_url ? config.ha_url : 'via the Supervisor'}`
+    : 'Home Assistant API: not available (no Supervisor token and no ha_url/ha_token); Movie button and theme hooks are off',
+);
 
 tv.on('state', (s) => log.debug('state', s));
 let lastConnection = null;

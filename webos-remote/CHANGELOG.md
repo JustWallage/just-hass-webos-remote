@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1
+
+- The log says at start whether the Home Assistant API is reachable.
+
 ## 0.10.0
 
 - **Movie** button in the top row (between Screen off and More): toggles Home Assistant movie mode
