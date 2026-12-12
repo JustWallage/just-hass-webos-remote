@@ -156,7 +156,7 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
   place-items: center; color: var(--pink); box-shadow: 0 0 0 1px var(--line2); padding: 0;
 }
 .cluster { display: flex; justify-content: space-between; align-items: end; flex: none; }
-.cluster .ct { width: calc(64px * var(--s)); }
+.cluster .ct { width: auto; min-width: calc(64px * var(--s)); }
 
 /* apps: one row that never scrolls: favourites, then All apps at the right end */
 .apps {
@@ -262,7 +262,9 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
   box-shadow: 0 0 0 1px var(--line2); flex: 1; overflow: hidden;
 }
 .vrock .vb {
-  flex: 1; display: grid; place-items: center; color: var(--pink); padding: 0; border-radius: 0; background: transparent; box-shadow: none;
+  flex: 1; display: grid; place-items: center; color: var(--pink); padding: 0; background: transparent; box-shadow: none;
+  /* the pressed glow is a rounded pill of its own, also on the inner side */
+  border-radius: calc(var(--h) / 2);
   touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 .vrock .vb .i { width: calc(28px * var(--s)); height: calc(28px * var(--s)); stroke-width: 2.4; }
@@ -271,7 +273,7 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
 .vrock .vb:focus-visible { outline: 3px solid var(--acc); outline-offset: -3px; }
 .vrock .vmid {
   flex: none; display: grid; place-items: center; width: calc(56px * var(--s)); color: var(--pmut); padding: 0;
-  background: transparent; box-shadow: none; border-radius: 0;
+  background: transparent; box-shadow: none; border-radius: calc(var(--h) / 2);
 }
 .vrock .vmid.hit, .vrock .vmid:active { background: var(--glow); color: var(--acc); transform: none; filter: none; }
 .vrock .vmid[aria-pressed="true"] { color: var(--acc); }
@@ -446,3 +448,6 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* Back: just the arrow and the word, no circle behind the arrow */
+.main .wide.plain .ic, .wide.plain .ic { background: none; box-shadow: none; width: auto; }

@@ -136,7 +136,8 @@ export function createServer({ tv, config, capture, ha, log = defaultLog, public
   async function movie(on) {
     if (!ha?.available || !movieEntity) throw new Error('Movie mode needs Home Assistant (movie_mode_entity)');
     const domain = movieEntity.split('.')[0];
-    const service = on === undefined ? 'toggle' : on ? 'turn_on' : 'turn_off';
+    // A script (e.g. one that also brings the normal lights back) is just run; anything else toggles.
+    const service = domain === 'script' ? 'turn_on' : on === undefined ? 'toggle' : on ? 'turn_on' : 'turn_off';
     await ha.call(`/services/${domain}/${service}`, { method: 'POST', body: JSON.stringify({ entity_id: movieEntity }) });
     setTimeout(pollTheme, 300);
     return { entity: movieEntity, service };

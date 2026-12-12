@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.0
+
+- **Movie lights** (was Movie): the label says what it switches. `movie_mode_entity` may be a script,
+  which is run instead of toggled (here: script.movie_lights_toggle, movie mode <-> normal lights).
+- Volume pill: the pressed glow of − / + (and mute) is rounded on the inner side too.
+- Back button: just the arrow and the word, no circle behind the arrow.
+- Top-row buttons are as wide as their label, so a longer label doesn't run into its neighbours.
+
 ## 0.10.2
 
 - Fix: the Home Assistant API was never reachable (the base image's init kept the Supervisor token
