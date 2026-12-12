@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.3
+
+- Mute moved into the middle of the volume pill (also on the *TV is off* screen). The top row has
+  **Screen off** in its place; it turns into **Screen on** while the screen is off.
+- Touchpad scroll strip: a tap on the ▲ or ▼ end scrolls one notch, like one click of the Magic
+  Remote wheel. Dragging the strip works as before.
+
 ## 0.9.2
 
 - The − / + volume pill also shows on the *TV is off* and *Connecting…* screens, in exactly the

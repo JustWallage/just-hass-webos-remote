@@ -124,7 +124,7 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
   display: grid; justify-items: center; align-content: end; gap: 5px; background: none !important;
   padding: 0; font-size: 13px; font-weight: 600; color: var(--pmut); line-height: 1.1;
 }
-.main .ct { gap: calc(5px * var(--s)); font-size: calc(13px * var(--s)); }
+.main .ct { gap: calc(5px * var(--s)); font-size: calc(13px * var(--s)); white-space: nowrap; }
 .ct:focus-visible { outline: 0; }
 .ct:focus-visible .circ { outline: 3px solid var(--acc); outline-offset: 2px; }
 .wide {
@@ -269,7 +269,12 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 3
 .vrock .vb:active { transform: none; filter: none; }
 .vrock .vb.on { background: var(--glow); color: var(--acc); }
 .vrock .vb:focus-visible { outline: 3px solid var(--acc); outline-offset: -3px; }
-.vrock .vmid { flex: none; display: grid; place-items: center; width: calc(44px * var(--s)); color: var(--pmut); }
+.vrock .vmid {
+  flex: none; display: grid; place-items: center; width: calc(56px * var(--s)); color: var(--pmut); padding: 0;
+  background: transparent; box-shadow: none; border-radius: 0;
+}
+.vrock .vmid.hit, .vrock .vmid:active { background: var(--glow); color: var(--acc); transform: none; filter: none; }
+.vrock .vmid[aria-pressed="true"] { color: var(--acc); }
 .vrock .mi { display: none; }
 .vrock.muted .mi { display: block; }
 .vrock.muted .si { display: none; }

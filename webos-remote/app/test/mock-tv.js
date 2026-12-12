@@ -196,6 +196,9 @@ export class MockTv extends EventEmitter {
       case 'system.notifications/createToast':
       case 'com.webos.service.tvpower/power/turnOnScreen':
       case 'com.webos.service.tvpower/power/turnOffScreen':
+        // like the CX: the power state subscription reports the screen change
+        this.state.power = uri.endsWith('turnOffScreen') ? 'Screen Off' : 'Active';
+        setTimeout(() => this.push('com.webos.service.tvpower/power/getPowerState', { state: this.state.power }), 10);
         return {};
       case 'system/turnOff':
         setTimeout(() => this.dropAll(), 10);

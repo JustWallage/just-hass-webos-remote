@@ -232,10 +232,15 @@ function powerOn() {
 function renderState() {
   const s = S.state;
   renderMode();
-  const mute = $('#mute');
-  mute.setAttribute('aria-pressed', String(!!s.muted));
-  $('.circ', mute).classList.toggle('on', !!s.muted);
-  $('.lbl', mute).textContent = s.muted ? 'Muted' : 'Mute';
+  // Mute sits in the middle of the volume pill. With the Sharp the TV never reports muted (the add-on
+  // presses the speakers' own mute toggle), so the icon only shows a mute the TV itself knows about.
+  $('#mute').setAttribute('aria-pressed', String(!!s.muted));
+  // Top row: Screen off, or Screen on while the screen is off.
+  const scr = $('#scr');
+  const screenOff = s.power === 'screen_off';
+  scr.dataset.arg = screenOff ? 'screenOn' : 'screenOff';
+  $('use', scr).setAttribute('href', screenOff ? '#i-tv' : '#i-screenoff');
+  $('.lbl', scr).textContent = screenOff ? 'Screen on' : 'Screen off';
   markCurrentApp();
   if (!volCtl.dragging()) drawVolume(s.volume, !!s.muted);
   volBtns.classList.toggle('muted', !!s.muted);
@@ -537,6 +542,10 @@ attachTouchpad(pad, remote);
     if (dy) remote.send({ type: 'scroll', dx: 0, dy }).catch(() => {});
   };
   const stop = (e) => e.stopPropagation();
+  // A tap (no drag) on the top or bottom third = one notch, like one click of the Magic Remote wheel.
+  const NOTCH = 60;
+  let downY = 0;
+  let moved = false;
   strip.addEventListener('pointerdown', (e) => {
     stop(e);
     try {
@@ -544,12 +553,15 @@ attachTouchpad(pad, remote);
     } catch {
       /* ignore */
     }
-    last = e.clientY;
+    last = downY = e.clientY;
+    moved = false;
     buzz(4);
   });
   strip.addEventListener('pointermove', (e) => {
     stop(e);
     if (last === null) return;
+    if (!moved && Math.abs(e.clientY - downY) < 8) return;
+    moved = true;
     acc += e.clientY - last;
     last = e.clientY;
     raf ||= requestAnimationFrame(flush);
@@ -557,6 +569,15 @@ attachTouchpad(pad, remote);
   for (const t of ['pointerup', 'pointercancel']) {
     strip.addEventListener(t, (e) => {
       stop(e);
+      if (t === 'pointerup' && last !== null && !moved) {
+        const r = strip.getBoundingClientRect();
+        const f = (e.clientY - r.top) / r.height;
+        const dir = f < 1 / 3 ? -1 : f > 2 / 3 ? 1 : 0;
+        if (dir) {
+          remote.send({ type: 'scroll', dx: 0, dy: dir * NOTCH }).catch(() => {});
+          buzz();
+        }
+      }
       last = null;
     });
   }
@@ -1015,7 +1036,11 @@ document.addEventListener('click', (e) => {
       powerOn();
       break;
     case 'mute':
-      remote.volume('mute');
+      buzz();
+      if (gotHello && S.server !== 'down') remote.volume('mute');
+      else fetch('api/command', { method: 'POST', body: JSON.stringify({ type: 'volume', action: 'mute' }) }).catch(() => {});
+      el.classList.add('hit');
+      setTimeout(() => el.classList.remove('hit'), 180);
       break;
     case 'sheet':
       openSheet(arg);
