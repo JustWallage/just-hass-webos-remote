@@ -50,6 +50,16 @@ export function loadConfig({ optionsPath = process.env.OPTIONS_PATH || '/data/op
   if (env.TV_MAC) cfg.tv_mac = env.TV_MAC;
   if (env.PORT) cfg.port = Number(env.PORT);
   cfg.data_dir = env.DATA_DIR || '/data';
-  cfg.supervisor_token = env.SUPERVISOR_TOKEN || '';
+  // The base image starts us through s6-overlay's /init, which keeps the container environment
+  // (SUPERVISOR_TOKEN included) in files instead of passing it on.
+  cfg.supervisor_token = env.SUPERVISOR_TOKEN || readEnvFile('/run/s6/container_environment/SUPERVISOR_TOKEN');
   return cfg;
+}
+
+function readEnvFile(file) {
+  try {
+    return fs.readFileSync(file, 'utf8').trim();
+  } catch {
+    return '';
+  }
 }

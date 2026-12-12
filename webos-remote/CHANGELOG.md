@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.2
+
+- Fix: the Home Assistant API was never reachable (the base image's init kept the Supervisor token
+  from the app), so the movie-mode theme and the Movie button were off. The token is now read from
+  s6-overlay's environment files.
+
 ## 0.10.1
 
 - The log says at start whether the Home Assistant API is reachable.
